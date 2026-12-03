@@ -1,0 +1,99 @@
+{
+  "simulation": {
+    "maxLatencyMs": 2000,
+    "warnUtilization": 0.7,
+    "criticalUtilization": 0.9,
+    "queueDrainTargetUtilization": 0.8
+  },
+  "components": {
+    "client": {
+      "label": "Client",
+      "capacityRps": null,
+      "baseLatencyMs": 0,
+      "monthlyCostUsd": 0,
+      "info": {
+        "whatItDoes": "The source of traffic: browsers and apps sending requests to your system.",
+        "whenToUse": "Every design starts here. It is where the traffic slider's requests come from.",
+        "tradeOffs": "You don't control clients. They retry, arrive in bursts, and sit far from your servers, so design for peaks and not just the average."
+      }
+    },
+    "cdn": {
+      "label": "CDN",
+      "capacityRps": 500000,
+      "baseLatencyMs": 10,
+      "monthlyCostUsd": 50,
+      "readOffloadRatio": 0.5,
+      "info": {
+        "whatItDoes": "A network of servers close to users that answers cacheable reads without touching your own servers.",
+        "whenToUse": "Read-heavy content that is the same for every user: images, static files, and sometimes popular API responses such as redirects.",
+        "tradeOffs": "Cached copies can be stale, and requests answered at the edge never reach you, so you lose things like per-click analytics unless you plan for it."
+      }
+    },
+    "loadBalancer": {
+      "label": "Load Balancer",
+      "capacityRps": 200000,
+      "baseLatencyMs": 1,
+      "monthlyCostUsd": 25,
+      "info": {
+        "whatItDoes": "Spreads incoming requests evenly across several app servers and stops sending traffic to ones that are down.",
+        "whenToUse": "As soon as one app server isn't enough, or you need the system to survive a server dying.",
+        "tradeOffs": "One more hop, and the load balancer itself must be redundant or it becomes the single point of failure. Works best when app servers keep no per-user state."
+      }
+    },
+    "appServer": {
+      "label": "App Server",
+      "capacityRps": 1000,
+      "baseLatencyMs": 15,
+      "monthlyCostUsd": 70,
+      "info": {
+        "whatItDoes": "Runs your code: validates the request, talks to the cache and database, and builds the response.",
+        "whenToUse": "Always. To handle more traffic, add more of them behind a load balancer (horizontal scaling).",
+        "tradeOffs": "Easy to scale only if stateless. Adding app servers moves the bottleneck to whatever they all share, which is usually the database."
+      }
+    },
+    "cache": {
+      "label": "Cache",
+      "capacityRps": 50000,
+      "baseLatencyMs": 1,
+      "monthlyCostUsd": 100,
+      "info": {
+        "whatItDoes": "Keeps recent results in memory (for example Redis) so repeated reads are answered in about a millisecond without touching the database.",
+        "whenToUse": "Read-heavy workloads where the same items are requested again and again, like a popular short link.",
+        "tradeOffs": "Only helps reads; every write still goes to the database. Data can be stale, you must decide what to evict, and if the cache dies the database suddenly takes the full read load."
+      }
+    },
+    "queue": {
+      "label": "Queue",
+      "capacityRps": 20000,
+      "baseLatencyMs": 2,
+      "monthlyCostUsd": 50,
+      "info": {
+        "whatItDoes": "Accepts writes immediately and holds them until the database has room, so bursts turn into a backlog instead of errors.",
+        "whenToUse": "Write spikes, slow background work, or anything the user doesn't need finished before they get a response.",
+        "tradeOffs": "The write isn't in the database yet when the user gets their answer (eventual consistency). If writes outpace the database for long, the backlog grows without limit."
+      }
+    },
+    "database": {
+      "label": "Database",
+      "capacityRps": 2000,
+      "baseLatencyMs": 8,
+      "monthlyCostUsd": 350,
+      "info": {
+        "whatItDoes": "The primary database: the durable source of truth. It takes every write and, unless something absorbs them, every read.",
+        "whenToUse": "Always. Every design needs somewhere data survives a restart.",
+        "tradeOffs": "The hardest part to scale. Reads can be moved to caches and replicas, but writes all land on one primary until you shard, which adds real complexity."
+      }
+    },
+    "readReplica": {
+      "label": "Read Replica",
+      "capacityRps": 2000,
+      "baseLatencyMs": 8,
+      "monthlyCostUsd": 300,
+      "info": {
+        "whatItDoes": "A copy of the primary database that serves reads only. The primary streams its changes to it.",
+        "whenToUse": "When reads overload the primary and a cache isn't enough, or you want reads to keep working if the primary fails.",
+        "tradeOffs": "Does nothing for writes. Replicas lag slightly behind the primary, so a user can write something and briefly not see it. Each one costs nearly as much as the primary."
+      }
+    }
+  }
+}

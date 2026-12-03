@@ -1,0 +1,920 @@
+{
+  "id": "url-shortener-basics",
+  "problemId": "url-shortener",
+  "title": "Design a URL shortener, start to finish",
+  "steps": [
+    {
+      "id": "how-it-works",
+      "title": "How a system design interview works",
+      "stage": "Before you start",
+      "setup": { "trafficRps": 500 },
+      "concept": [
+        "A system design interview is a 45 to 60 minute conversation. You get a one-line prompt, such as \"design a URL shortener\", and work out how you would build it. There is no single right answer. The interviewer is watching how you think: whether you ask before you assume, whether you use numbers to make decisions, and whether you can say what each choice costs.",
+        "Almost every interview moves through the same six stages, and this lesson takes them in order: requirements (about 5 minutes), estimates (5), API (5), high-level design (10 to 15), a deep dive into one or two hard parts (10 to 15), and bottlenecks and failures (5 to 10).",
+        "The stages exist to prevent the commonest mistake: drawing boxes before you know what the system must do or how big it is."
+      ],
+      "questions": [
+        {
+          "kind": "choice",
+          "prompt": "The interviewer says: \"Design a URL shortener.\" What do you do first?",
+          "options": [
+            {
+              "text": "Draw a client, a server and a database",
+              "feedback": "That comes later. Without requirements and scale you can't tell whether one server is plenty or a hundred is too few."
+            },
+            {
+              "text": "Ask what it must do and how much traffic to expect",
+              "correct": true,
+              "feedback": "Yes. Two minutes of questions tell you what to build and how big it is. Skipping them is the first thing interviewers mark down."
+            },
+            {
+              "text": "Pick the database",
+              "feedback": "The right database depends on how the data is read and how much there is, and you don't know either yet."
+            },
+            {
+              "text": "Explain how you would shard the data",
+              "feedback": "Sharding solves a scale problem you haven't yet shown exists."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You follow the stages without being led, arrive at a design that works, and can explain each choice when asked.",
+        "senior": "You run the conversation. You raise trade-offs and failure cases before the interviewer asks, back choices with numbers, and say what you are deliberately leaving out and why."
+      },
+      "takeaway": "Requirements, estimates, API, high-level design, deep dive, bottlenecks: in that order, every time."
+    },
+    {
+      "id": "requirements",
+      "title": "Requirements: what are we building?",
+      "stage": "Requirements",
+      "concept": [
+        "Requirements come in two kinds. Functional requirements are what the system does: shorten a URL, redirect a short link. Non-functional requirements are how well it must do it: how fast, how available, how consistent.",
+        "You get them by asking. Good questions here: How many new links a month? How many redirects per link? How long are links kept? Do we need custom aliases, expiry, click counts? The problem statement above the canvas holds the answers you would be given.",
+        "Then say out loud what is out of scope. It shows judgement and protects your time."
+      ],
+      "questions": [
+        {
+          "kind": "choice",
+          "prompt": "Which of these is a non-functional requirement?",
+          "options": [
+            {
+              "text": "Users can pick a custom alias",
+              "feedback": "That is something the system does, so it is functional."
+            },
+            {
+              "text": "Redirects complete in well under 100 ms",
+              "correct": true,
+              "feedback": "Yes. It describes how well the system performs, not what it does. Latency, availability, durability and consistency are the usual four to ask about."
+            },
+            {
+              "text": "Links can expire",
+              "feedback": "Expiry is a feature, so it is functional."
+            },
+            {
+              "text": "Visiting a short link redirects to the original",
+              "feedback": "That is the core functional requirement."
+            }
+          ]
+        },
+        {
+          "kind": "choice",
+          "prompt": "Once created, a link's mapping never changes. Why is that worth noticing?",
+          "options": [
+            {
+              "text": "It makes the data safe to cache aggressively",
+              "correct": true,
+              "feedback": "Yes. The hard part of caching is knowing when a cached copy is out of date. If the data never changes, that problem mostly disappears; only expiry and deletion remain."
+            },
+            {
+              "text": "It means writes are rare",
+              "feedback": "Writes are rare here because of the 100:1 ratio, not because links are immutable. Each link is still written once."
+            },
+            {
+              "text": "It means we don't need a database",
+              "feedback": "The mapping still has to survive restarts, so it needs durable storage."
+            },
+            {
+              "text": "It removes the need for replicas",
+              "feedback": "Replicas are about read capacity and surviving failures. Immutability doesn't change either."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You list the functional and non-functional requirements and confirm the scope before designing.",
+        "senior": "You pick out which requirements shape the design. Here: reads outnumber writes 100 to 1, redirects must be fast and highly available, and a new link becoming visible a moment late is acceptable. So you optimise the read path and can relax consistency on the write path."
+      },
+      "sayIt": "\"So the core is two operations: create a short link, and redirect. Redirects need to be fast and highly available. I'll leave accounts and analytics dashboards out of scope unless you want them. Does that match what you have in mind?\"",
+      "takeaway": "Ask, don't assume. Then name the one or two requirements that will drive the design."
+    },
+    {
+      "id": "estimates",
+      "title": "Estimates: how big is it?",
+      "stage": "Estimates",
+      "concept": [
+        "Estimates turn the requirements into sizes: requests per second and bytes of storage. They don't need to be exact. Round hard and aim for the right order of magnitude.",
+        "Two numbers worth memorising: a day has about 86,400 seconds (call it 100,000), and a month has about 2.6 million.",
+        "Work these out from the problem statement above the canvas. Anything close counts."
+      ],
+      "questions": [
+        {
+          "kind": "number",
+          "prompt": "100 million new URLs a month. About how many writes per second is that?",
+          "unit": "writes/s",
+          "min": 30,
+          "max": 50,
+          "hint": "Divide the monthly total by the seconds in a month, about 2.6 million.",
+          "working": "100,000,000 ÷ 2,600,000 ≈ 39 writes per second."
+        },
+        {
+          "kind": "number",
+          "prompt": "There are 100 reads for every write. About how many reads per second?",
+          "unit": "reads/s",
+          "min": 3000,
+          "max": 5000,
+          "hint": "Multiply your writes per second by 100.",
+          "working": "39 × 100 ≈ 3,900 reads per second. That is the number the design has to carry."
+        },
+        {
+          "kind": "number",
+          "prompt": "Each record is about 500 bytes and links are kept for 5 years. About how much storage is that, in terabytes?",
+          "unit": "TB",
+          "min": 2,
+          "max": 4,
+          "hint": "Records = 100 million × 12 months × 5 years. Multiply by 500 bytes. One terabyte is a trillion bytes.",
+          "working": "100 million × 12 × 5 = 6 billion records. 6 billion × 500 bytes = 3 trillion bytes = 3 TB."
+        }
+      ],
+      "levels": {
+        "mid": "You get writes per second, reads per second and storage to the right order of magnitude without help.",
+        "senior": "You draw conclusions from them. 39 writes a second is tiny, so the write path needs nothing special. 3,900 reads a second, with peaks around three times that, is the real problem, so this is a read-scaling design. 3 TB fits on one large machine today but not comfortably for ever, so you want storage that can be partitioned later."
+      },
+      "sayIt": "\"About 40 writes and 4,000 reads a second on average, maybe 12,000 reads at peak, and roughly 3 TB over five years. So this is a read-heavy system and I'll spend my effort on the read path.\"",
+      "takeaway": "The estimates tell you where the difficulty is. Here it is reads, not writes."
+    },
+    {
+      "id": "api",
+      "title": "API: the contract",
+      "stage": "API design",
+      "concept": [
+        "The API is the contract between clients and your system. Defining it forces you to be precise about inputs, outputs and errors, and it tells you which operations the design must serve.",
+        "This system needs two endpoints. POST /api/v1/urls takes a long URL, plus an optional alias and expiry, and returns the short URL. GET /{shortCode} looks up the code and answers with an HTTP redirect to the long URL.",
+        "The redirect can be a 301 or a 302. A 301 means \"moved permanently\": browsers remember it and go straight to the long URL next time without asking you. A 302 means \"moved temporarily\": the browser asks you on every click."
+      ],
+      "questions": [
+        {
+          "kind": "choice",
+          "prompt": "The product team wants to count every click and to be able to expire links. Which redirect do you return?",
+          "options": [
+            {
+              "text": "301, permanent",
+              "feedback": "Browsers cache a 301, so repeat clicks never reach your servers. That saves load, but you can't count those clicks, and an expired link keeps working for anyone who has it cached."
+            },
+            {
+              "text": "302, temporary",
+              "correct": true,
+              "feedback": "Yes. Every click reaches you, so you can count it and honour expiry. The cost is more traffic on your servers, which the rest of this design has to handle."
+            }
+          ]
+        },
+        {
+          "kind": "choice",
+          "prompt": "Which endpoint will take almost all of the traffic?",
+          "options": [
+            {
+              "text": "POST /api/v1/urls",
+              "feedback": "That is the write path: about 39 requests a second."
+            },
+            {
+              "text": "GET /{shortCode}",
+              "correct": true,
+              "feedback": "Yes: about 3,900 a second, 99% of all requests. This is the path to make fast and resilient."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You define both endpoints with their inputs, outputs and status codes.",
+        "senior": "You treat 301 versus 302 as a trade-off tied to the requirements, and you cover the edges: 404 for an unknown code, 410 for an expired one, what happens when the same long URL is submitted twice, and rate limiting on the create endpoint so it can't be abused."
+      },
+      "sayIt": "\"Two endpoints: a POST to create a link, and a GET on the short code that returns a 302, so every click reaches us and expiry works. If reducing load mattered more than analytics I'd switch to a 301.\"",
+      "takeaway": "Two endpoints, and the GET carries 99% of the traffic."
+    },
+    {
+      "id": "naive-design",
+      "title": "The simplest design, and where it breaks",
+      "stage": "High-level design",
+      "setup": { "trafficRps": 500 },
+      "concept": [
+        "Start with the simplest thing that could work: a client talks to one app server, which reads and writes one database. It is on the canvas now, running at 500 requests a second. Hover a component to see its math.",
+        "Starting simple is deliberate. You add a component only when a number shows you need it, so you can always explain why it is there.",
+        "In this simulation one app server handles 1,000 requests a second and the database handles 2,000."
+      ],
+      "predict": {
+        "prompt": "You are about to raise traffic to the 3,900 requests a second you estimated. What breaks?",
+        "options": [
+          {
+            "text": "The app server",
+            "correct": true,
+            "feedback": "3,900 against a capacity of 1,000 is 390% utilisation, so about three in four requests fail there."
+          },
+          {
+            "text": "The database",
+            "feedback": "The database only receives what the app server manages to pass on, which is 1,000 requests a second. That is half its capacity, so it stays green."
+          },
+          {
+            "text": "Both at the same time",
+            "feedback": "Only the app server. It drops everything above 1,000 a second, so the database sees just 1,000, half its capacity."
+          },
+          {
+            "text": "Nothing; one server is enough",
+            "feedback": "One app server handles 1,000 requests a second in this simulation, and you are sending 3,900."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Drag the Traffic slider on the right up to at least 3,900 req/s, or use the button under it.",
+          "Hover the App Server and read the math.",
+          "Hover the Database and compare."
+        ],
+        "checks": [
+          { "type": "connected", "component": "appServer", "label": "An App Server is connected to the Client" },
+          { "type": "connected", "component": "database", "label": "A Database is connected" },
+          { "type": "traffic", "min": 3900, "label": "Traffic is at least 3,900 req/s" },
+          { "type": "status", "component": "appServer", "is": "critical", "label": "The App Server is overloaded" }
+        ]
+      },
+      "reveal": [
+        "The app server is at 390% and about 74% of all requests fail. Now look at the database: it is green at 50%, because it only sees the 1,000 requests a second that the app server lets through.",
+        "A bottleneck hides whatever is behind it. The database is not healthy; it is being shielded by a failure in front of it.",
+        "The single app server is also a single point of failure. If it dies, everything is down."
+      ],
+      "levels": {
+        "mid": "You can say why one server is not enough: it has a capacity limit and it is a single point of failure.",
+        "senior": "You say up front that you are starting simple on purpose and will scale where the numbers point. You separate the two problems, capacity and availability, because they need different fixes."
+      },
+      "takeaway": "Start simple, then let the numbers show you what breaks first."
+    },
+    {
+      "id": "scale-app-tier",
+      "title": "More servers behind a load balancer",
+      "stage": "High-level design",
+      "concept": [
+        "You can make a server bigger (vertical scaling) or add more servers (horizontal scaling). Bigger machines run out, and one big machine is still a single point of failure, so the standard answer is more servers behind a load balancer.",
+        "A load balancer spreads requests evenly and stops sending traffic to servers that fail its health checks. This only works if the app servers are stateless: any server can handle any request, because nothing about a user is kept on the server itself.",
+        "How many servers? Don't plan to run at 100%. Latency climbs steeply as a server fills up, and you need room for spikes. A common target is 70% or less. 3,900 ÷ (1,000 × 0.7) ≈ 5.6, so six servers."
+      ],
+      "predict": {
+        "prompt": "You add a load balancer and six app servers, all using the same database. What happens to the error rate?",
+        "options": [
+          {
+            "text": "It drops to zero",
+            "feedback": "The app tier is fixed, but now all 3,900 requests a second reach a database that handles 2,000."
+          },
+          {
+            "text": "It improves, but about half of requests still fail",
+            "correct": true,
+            "feedback": "The app servers now pass everything through, so the database receives 3,900 a second against a capacity of 2,000 and drops about 49%."
+          },
+          {
+            "text": "It gets worse",
+            "feedback": "It improves, from 74% to about 49%, because 2,000 requests a second now succeed instead of 1,000."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Click Load Balancer in the row of components above the canvas, read its card, and add it.",
+          "Click the line from Client to App Server and press Delete. Then connect Client to Load Balancer, and Load Balancer to App Server.",
+          "Press the duplicate button on the App Server (two overlapping squares, next to the ×) until you have six. Each copy keeps the same connections."
+        ],
+        "checks": [
+          { "type": "connected", "component": "loadBalancer", "label": "A Load Balancer is connected" },
+          { "type": "traffic", "min": 3900, "label": "Traffic is at least 3,900 req/s" },
+          { "type": "utilization", "component": "appServer", "max": 0.7, "label": "No App Server is above 70%" },
+          { "type": "status", "component": "database", "is": "critical", "label": "The Database is now the overloaded component" }
+        ]
+      },
+      "reveal": [
+        "Every app server is comfortable at 65%, and the error rate fell from 74% to about 49%. But the database is now at 195%: all 3,900 requests a second reach it.",
+        "Fixing a bottleneck moves it to the next weakest component. Scaling the stateless tier is the easy part, and it always ends by exposing the thing all those servers share: the database."
+      ],
+      "questions": [
+        {
+          "kind": "number",
+          "prompt": "Suppose you ran only four app servers, each at 975 req/s, and one died. How many requests a second would each survivor get?",
+          "unit": "req/s",
+          "min": 1290,
+          "max": 1310,
+          "hint": "The load balancer shares the same 3,900 req/s across the three that are left.",
+          "working": "3,900 ÷ 3 = 1,300 req/s each, against a capacity of 1,000. One failure overloads all three survivors. This is why you size for N+1: enough servers that losing one still leaves the rest under their limit."
+        }
+      ],
+      "levels": {
+        "mid": "You add a load balancer and several stateless app servers, and can explain how the load balancer handles a dead server.",
+        "senior": "You size the tier from a utilisation target and justify the number, you plan for losing a server (N+1), and you point out that the load balancer must itself be redundant or it becomes the new single point of failure."
+      },
+      "sayIt": "\"I'll put stateless app servers behind a load balancer. At about 4,000 requests a second and 1,000 per server I want six, so each runs near 65% and we can lose one without overload.\"",
+      "takeaway": "Scale stateless servers horizontally, leave headroom, and expect the bottleneck to move to the database."
+    },
+    {
+      "id": "add-cache",
+      "title": "A cache for the read path",
+      "stage": "High-level design",
+      "concept": [
+        "The database is drowning in reads: 3,861 of the 3,900 requests a second are redirects. And redirects repeat. A popular link is looked up thousands of times and returns the same answer every time.",
+        "A cache keeps recent answers in memory. With the cache-aside pattern, the app server asks the cache first. On a hit, it answers in about a millisecond without touching the database. On a miss, it reads the database, answers, and stores the result in the cache for next time.",
+        "The share of reads the cache answers is the hit rate. Writes do not go through the cache: a new link has to be stored in the database."
+      ],
+      "predict": {
+        "prompt": "With a cache at a 90% hit rate, about how much load reaches the database?",
+        "options": [
+          {
+            "text": "About 3,900 req/s, the same as before",
+            "feedback": "A 90% hit rate means nine in ten reads never reach the database."
+          },
+          {
+            "text": "About 2,000 req/s",
+            "feedback": "The cache absorbs 90% of reads, not half of them."
+          },
+          {
+            "text": "About 425 req/s",
+            "correct": true,
+            "feedback": "10% of 3,861 reads is 386 misses, plus all 39 writes: about 425 a second, around a fifth of the database's capacity."
+          },
+          {
+            "text": "About 39 req/s, the writes only",
+            "feedback": "That would need a 100% hit rate. At 90%, one read in ten still misses and goes to the database."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Add a Cache from the row of components above the canvas.",
+          "Connect every App Server to the Cache. Keep their connections to the Database: misses and writes still need it.",
+          "Hover the Cache and the Database, and check the numbers on the right."
+        ],
+        "checks": [
+          { "type": "connected", "component": "cache", "label": "A Cache is connected" },
+          { "type": "traffic", "min": 3900, "label": "Traffic is at least 3,900 req/s" },
+          { "type": "utilization", "component": "database", "max": 0.5, "label": "The Database is under 50%" },
+          { "type": "errorRate", "max": 0.001, "label": "No requests are failing" }
+        ]
+      },
+      "reveal": [
+        "The database went from 195% to about 21%, and nothing is failing. Hover the Cache: about 3,475 reads a second are answered there, and 386 miss and continue to the database along with the 39 writes.",
+        "Look at latency too. Most requests now take the short cache path, so the median (p50) is low. The slowest 1% (p99) are the misses that still wait for the database. This is why interviewers ask about p99 and not only the average.",
+        "The cache did nothing for writes. All 39 a second still land on the database, and no amount of caching will change that."
+      ],
+      "levels": {
+        "mid": "You add a cache for the read path and can explain cache-aside, hits, misses and hit rate.",
+        "senior": "You discuss what makes the cache work: an eviction policy (least recently used fits, since a small share of links gets most of the traffic), a size estimate (enough memory for the hottest 20% of a day's lookups), and expiry. You note that immutable links make invalidation easy here, and that it would be the hard part in most other systems."
+      },
+      "sayIt": "\"Reads are 99% of traffic and the data never changes, so I'll put a cache in front of the database using cache-aside with LRU eviction. At a 90% hit rate the database only sees about 400 reads a second.\"",
+      "takeaway": "A cache cuts read load by its hit rate. It does nothing for writes."
+    },
+    {
+      "id": "hit-rate",
+      "title": "When the cache is cold",
+      "stage": "Bottlenecks and failures",
+      "concept": [
+        "Your design now depends on the hit rate staying high. That is an assumption, and a good engineer checks what happens when an assumption fails.",
+        "A cache that has just restarted is empty. Until it fills up again, almost every read is a miss. The same happens after a deploy that changes cache keys, or when traffic shifts to links that aren't cached."
+      ],
+      "predict": {
+        "prompt": "The cache restarts and the hit rate drops to 20%. What does the database see?",
+        "options": [
+          {
+            "text": "About the same as before, because the cache is still running",
+            "feedback": "A running cache doesn't help if it has nothing in it. Only hits protect the database."
+          },
+          {
+            "text": "About 3,100 req/s, so it is overloaded",
+            "correct": true,
+            "feedback": "80% of 3,861 reads miss, which is 3,089, plus 39 writes: about 3,130 a second against a capacity of 2,000."
+          },
+          {
+            "text": "About 800 req/s, which it can handle",
+            "feedback": "That would be a hit rate near 80%. At 20%, four in five reads reach the database."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Drag the Cache hit rate slider on the right down to 20%.",
+          "Watch the Database."
+        ],
+        "checks": [
+          { "type": "connected", "component": "cache", "label": "A Cache is connected" },
+          { "type": "cacheHitRate", "max": 0.3, "label": "Cache hit rate is 30% or lower" },
+          { "type": "status", "component": "database", "is": "critical", "label": "The Database is overloaded" }
+        ]
+      },
+      "reveal": [
+        "At a 20% hit rate the database is at about 156% and almost 30% of requests fail, even though the cache is running.",
+        "A cold cache can also keep itself cold: the database is too overloaded to answer the misses that would refill it. Real systems avoid this by warming a new cache before it takes traffic and by bringing traffic back gradually."
+      ],
+      "questions": [
+        {
+          "kind": "choice",
+          "prompt": "A very popular link drops out of the cache. Thousands of requests for it arrive in the same instant, all miss, and all query the database together. What is the usual fix?",
+          "options": [
+            {
+              "text": "Let one request fetch from the database while the others wait for its result",
+              "correct": true,
+              "feedback": "Yes. This is called request coalescing, or a per-key lock. The problem it solves is known as a cache stampede or thundering herd."
+            },
+            {
+              "text": "Add more app servers",
+              "feedback": "More app servers would send even more simultaneous queries to the database."
+            },
+            {
+              "text": "Make cache entries expire sooner",
+              "feedback": "Shorter expiry makes entries disappear more often, which causes more stampedes."
+            },
+            {
+              "text": "Send the requests through a queue",
+              "feedback": "A redirect needs an answer within milliseconds. It can't wait in a queue."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You know the hit rate is what protects the database and can say what happens when it falls.",
+        "senior": "You name the failure modes and their fixes without being asked: a cold start (warm the cache, ramp traffic), a stampede on a hot key (coalesce requests), lookups for codes that don't exist (cache the \"not found\" answer too), and many entries expiring together (add random jitter to expiry times)."
+      },
+      "takeaway": "Having a cache is not the protection. The hit rate is."
+    },
+    {
+      "id": "read-replicas",
+      "title": "Read replicas",
+      "stage": "High-level design",
+      "setup": { "cacheHitRate": 0.9 },
+      "concept": [
+        "The hit rate is back at 90%. You have just seen that the database must survive without its cache for a while, so the database tier needs more read capacity of its own.",
+        "A read replica is a copy of the primary database. The primary sends it every change, and it answers reads. Writes still go only to the primary.",
+        "Replicas trail the primary slightly, usually by milliseconds. This is replication lag: someone can create a link and, for a moment, a replica doesn't know about it yet."
+      ],
+      "predict": {
+        "prompt": "How many read replicas does the primary need so that the database tier stays green if the cache is lost completely?",
+        "options": [
+          {
+            "text": "None",
+            "feedback": "Without the cache, the primary alone would get all 3,900 req/s against a capacity of 2,000."
+          },
+          {
+            "text": "One",
+            "feedback": "Reads would split two ways: 1,930 each, plus 39 writes on the primary. That is 98% of its capacity. Nothing fails, but there is no room for a spike."
+          },
+          {
+            "text": "Two",
+            "correct": true,
+            "feedback": "Reads split three ways, 1,287 each. The primary also takes the 39 writes, which puts it at about 66%."
+          },
+          {
+            "text": "Five",
+            "feedback": "That works, but it is more than you need, and each replica costs nearly as much as the primary. Two is enough."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Add two Read Replicas.",
+          "Connect the Database to each one. The line goes from Database to Read Replica, the direction the data is copied."
+        ],
+        "checks": [
+          { "type": "connected", "component": "readReplica", "min": 2, "label": "Two Read Replicas are connected to the Database" },
+          { "type": "traffic", "min": 3900, "label": "Traffic is at least 3,900 req/s" },
+          { "type": "errorRate", "max": 0.001, "label": "No requests are failing" }
+        ]
+      },
+      "reveal": [
+        "With the cache working, the replicas look almost idle: the few misses are now shared three ways. You are paying about $600 a month for capacity you only need when something goes wrong. That is what redundancy is, and the next step tests it."
+      ],
+      "levels": {
+        "mid": "You add read replicas for read capacity and know that writes still go to the primary.",
+        "senior": "You explain replication lag and where it hurts: a user creates a link, clicks it immediately, and a lagging replica says it doesn't exist. You offer a fix, such as writing a new link into the cache when it is created, or reading very new links from the primary. You also say whether replication is asynchronous (faster, but can lose the last few writes in a failure) or synchronous (safer, but slower writes)."
+      },
+      "sayIt": "\"I'll add two read replicas. They aren't needed for steady-state load, since the cache covers that. They are there so the database tier survives a cold or dead cache, and so there is something to promote if the primary fails.\"",
+      "takeaway": "Replicas add read capacity and redundancy. They do nothing for writes, and they lag slightly."
+    },
+    {
+      "id": "drill-cache",
+      "title": "Failure drill: the cache dies",
+      "stage": "Bottlenecks and failures",
+      "concept": [
+        "At mid and senior level, interviewers almost always ask some version of \"what happens when X dies?\" The way to answer is to trace where that component's traffic goes next, and check whether the next component can take it.",
+        "Try it with the cache."
+      ],
+      "predict": {
+        "prompt": "You kill the cache. With two read replicas in place, what happens?",
+        "options": [
+          {
+            "text": "The database tier absorbs it: no errors, but latency rises",
+            "correct": true,
+            "feedback": "All 3,861 reads fall through to the primary and the two replicas, about 1,287 each. Everything stays under capacity, but every read now takes the slower database path."
+          },
+          {
+            "text": "About half of all requests fail",
+            "feedback": "That is what happened before you added replicas. With them, reads are split three ways and each database stays under its limit."
+          },
+          {
+            "text": "Nothing changes",
+            "feedback": "No requests fail, but every read now goes to a database, so latency rises and the database tier has far less headroom."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Note the median latency (p50) on the right.",
+          "Press Kill on the Cache.",
+          "Compare the median latency and the load on the three databases."
+        ],
+        "checks": [
+          { "type": "killed", "component": "cache", "label": "The Cache is down" },
+          { "type": "errorRate", "max": 0.001, "label": "No requests are failing" },
+          { "type": "utilization", "component": "database", "max": 0.9, "label": "The primary Database is not overloaded" }
+        ]
+      },
+      "reveal": [
+        "The system survived. The primary is at about 66% and each replica at about 64%. Compare that with the earlier step where the same traffic, without replicas, failed half its requests.",
+        "Median latency went up, because every read now waits for a database. The design has degraded, not failed. That is the outcome you want from any single failure."
+      ],
+      "levels": {
+        "mid": "You can trace what a cache failure does to the database and say whether it survives.",
+        "senior": "You talk about degrading gracefully and what you would do in the meantime: alert on the hit rate, shed or rate-limit load if the database tier nears its limit, and bring the cache back warm. You also run the cache as several nodes, so that losing one loses only part of the cached data."
+      },
+      "takeaway": "For any failure, trace where the traffic goes next and check that tier can take it."
+    },
+    {
+      "id": "drill-app-server",
+      "title": "Failure drill: an app server dies",
+      "stage": "Bottlenecks and failures",
+      "setup": { "reviveAll": true },
+      "concept": [
+        "The cache is back. Now lose an app server. You have six, each at about 65%."
+      ],
+      "predict": {
+        "prompt": "One of the six app servers dies. What happens to its 650 requests a second?",
+        "options": [
+          {
+            "text": "They fail until the server is replaced",
+            "feedback": "The load balancer's health checks notice the dead server and stop sending it traffic."
+          },
+          {
+            "text": "The load balancer spreads them over the other five",
+            "correct": true,
+            "feedback": "Five servers share 3,900 req/s: 780 each, or 78%. They turn yellow, but nothing fails."
+          },
+          {
+            "text": "The other five are overloaded and start failing",
+            "feedback": "780 req/s each is 78% of capacity: tight, but under the limit."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Press Kill on any one App Server.",
+          "Look at the load on the other five."
+        ],
+        "checks": [
+          { "type": "killed", "component": "appServer", "label": "One App Server is down" },
+          { "type": "errorRate", "max": 0.001, "label": "No requests are failing" },
+          { "type": "utilization", "component": "appServer", "max": 0.9, "label": "No surviving App Server is above 90%" }
+        ]
+      },
+      "reveal": [
+        "The five survivors are at 78%: yellow, with latency rising, but serving everything. This is the headroom you bought by sizing to 65% and not 97%.",
+        "Two things made this painless: the servers are stateless, and the load balancer checks their health. Kill a second server if you want to see where the margin runs out."
+      ],
+      "levels": {
+        "mid": "You explain that the load balancer routes around the failure and the remaining servers pick up the load.",
+        "senior": "You put numbers on it: six servers at 65% become five at 78%, so you can lose one, and losing two leaves no margin. You mention spreading servers across availability zones, so that one zone failing doesn't remove more capacity than your headroom covers, and autoscaling to replace what was lost."
+      },
+      "takeaway": "Headroom is what turns a server failure into a non-event."
+    },
+    {
+      "id": "drill-database",
+      "title": "Failure drill: the primary database dies",
+      "stage": "Bottlenecks and failures",
+      "setup": { "reviveAll": true },
+      "concept": [
+        "Last drill: the primary database. It is the one component that holds the only writable copy of the data."
+      ],
+      "predict": {
+        "prompt": "The primary database dies. Which requests still succeed?",
+        "options": [
+          {
+            "text": "None; the whole system is down",
+            "feedback": "Reads don't need the primary. Cache hits and the two replicas keep serving redirects."
+          },
+          {
+            "text": "Redirects keep working, but creating new links fails",
+            "correct": true,
+            "feedback": "Cache hits and replicas serve the reads. Only the 39 writes a second fail, about 1% of all requests."
+          },
+          {
+            "text": "Everything keeps working",
+            "feedback": "Reads do, but only the primary accepts writes, so no new link can be created."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Press Kill on the Database (the primary, not a replica).",
+          "Look at the error rate on the right."
+        ],
+        "checks": [
+          { "type": "killed", "component": "database", "label": "The primary Database is down" },
+          { "type": "connected", "component": "readReplica", "label": "At least one Read Replica is connected" },
+          { "type": "errorRate", "min": 0.001, "max": 0.05, "label": "Only a small share of requests fail (the writes)" }
+        ]
+      },
+      "reveal": [
+        "About 1% of requests fail: every write. Redirects carry on from the cache and the replicas. For this product that is the right way round: existing links keep working, and creating new ones is briefly unavailable.",
+        "To recover, one replica is promoted to be the new primary. Any writes the old primary had accepted but not yet copied to that replica are lost. That is the price of asynchronous replication."
+      ],
+      "levels": {
+        "mid": "You know reads can continue from replicas and that a replica must be promoted to restore writes.",
+        "senior": "You describe the failover: how the failure is detected, who decides to promote (automated, with a majority vote so you never end up with two primaries), how long writes are down, and how much data could be lost. You tie it back to the requirements: a short write outage is acceptable here, lost redirects are not."
+      },
+      "sayIt": "\"If the primary dies, redirects keep working from the cache and replicas. Link creation fails until a replica is promoted, which should take well under a minute. With asynchronous replication we could lose the last few writes, and I think that is acceptable for this product.\"",
+      "takeaway": "With replicas in place, losing the primary costs you writes, not reads."
+    },
+    {
+      "id": "writes-and-queues",
+      "title": "Writes, and the queue you don't need",
+      "stage": "High-level design",
+      "setup": { "reviveAll": true },
+      "concept": [
+        "Everything so far has been about reads. What about writes? Caches and replicas can't help: every write goes to the one primary.",
+        "A queue is the usual tool for bursts of writes. The app server puts the write on the queue and answers the user immediately, and the database works through the queue at its own pace. The cost is that the user has been told \"done\" before the data is actually stored.",
+        "Knowing when not to add a component matters as much as knowing when to add one."
+      ],
+      "questions": [
+        {
+          "kind": "choice",
+          "prompt": "Should you put a queue between the app servers and the database for creating links?",
+          "options": [
+            {
+              "text": "Yes, queues make writes more reliable",
+              "feedback": "A queue adds a component that can fail, and a delay before the link exists. With 39 writes a second against a capacity of 2,000 there is no burst to smooth."
+            },
+            {
+              "text": "No: 39 writes a second is far below what the database handles, and a queue would hand out links that don't work yet",
+              "correct": true,
+              "feedback": "Yes. The numbers say there is no write problem, and the queue would create one: a user gets a short link, clicks it, and it isn't in the database yet."
+            },
+            {
+              "text": "Yes, because the system is write-heavy",
+              "feedback": "It is the opposite: 100 reads for every write."
+            }
+          ]
+        },
+        {
+          "kind": "choice",
+          "prompt": "Where would a queue be a good fit in this system?",
+          "options": [
+            {
+              "text": "Recording a click event for analytics on each redirect",
+              "correct": true,
+              "feedback": "Yes. Nobody is waiting for the result, delaying or losing a few events is acceptable, and it keeps the redirect itself fast. The app server drops an event on the queue and a separate worker counts it later."
+            },
+            {
+              "text": "Serving redirects",
+              "feedback": "A redirect needs an answer in milliseconds."
+            },
+            {
+              "text": "Looking up the long URL in the cache",
+              "feedback": "That is a read the user is waiting for, so it has to be answered straight away."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You know what a queue is for and that it makes the write asynchronous.",
+        "senior": "You decline to add one and give the number that justifies it. Then you say where the write path would actually break if the product grew a hundredfold, and what you would do: split the data across several primaries, which the deep dive covers."
+      },
+      "takeaway": "Add components because a number demands them, and be ready to say why you left one out."
+    },
+    {
+      "id": "short-codes",
+      "title": "Deep dive: generating the short code",
+      "stage": "Deep dive",
+      "concept": [
+        "After the high-level design, the interviewer picks one or two parts to go deep on. For a URL shortener the first is nearly always: how do you generate the short code?",
+        "Codes use base62: the 62 characters a to z, A to Z and 0 to 9. Each extra character multiplies the number of possible codes by 62.",
+        "There are three common ways to produce a code. Hash the long URL and keep the first few characters: simple, but two URLs can produce the same code, so you must check for a collision and retry. Use a counter and write the number in base62: every code is unique with no checking, but the codes come out in order. Or generate a random code and check that it is unused."
+      ],
+      "questions": [
+        {
+          "kind": "number",
+          "prompt": "You need codes for 6 billion links. 62⁵ is about 0.9 billion and 62⁶ is about 57 billion. What is the smallest number of characters that is enough?",
+          "unit": "characters",
+          "min": 6,
+          "max": 6,
+          "hint": "Find the first power of 62 that is bigger than 6 billion.",
+          "working": "Five characters give 0.9 billion codes, which is too few. Six give 57 billion, which is enough. Most designs choose seven (about 3.5 trillion) so the space stays sparse and codes are hard to guess."
+        },
+        {
+          "kind": "choice",
+          "prompt": "A counter gives unique codes with no collision checks. Which requirement of this problem does a plain counter break?",
+          "options": [
+            {
+              "text": "Codes must not be guessable in sequence",
+              "correct": true,
+              "feedback": "Yes. If your link is number 1000042, someone can try 1000043 and read a stranger's link. The usual fix is to keep the counter but scramble the number with a reversible mapping before encoding it, so codes stay unique but look random."
+            },
+            {
+              "text": "Redirects must be fast",
+              "feedback": "How a code was generated has no effect on how fast it is looked up."
+            },
+            {
+              "text": "Links can expire",
+              "feedback": "Expiry is a field on the record. It doesn't depend on the code."
+            }
+          ]
+        },
+        {
+          "kind": "choice",
+          "prompt": "With a counter, every app server has to ask one central counter for the next number. How do you stop that counter becoming a bottleneck and a single point of failure?",
+          "options": [
+            {
+              "text": "Give each app server a block of numbers, say a million, to hand out by itself",
+              "correct": true,
+              "feedback": "Yes. A server asks the coordinator for a new range only once per million links and uses its own range in between. If a server dies, its unused numbers are wasted, which doesn't matter with trillions available."
+            },
+            {
+              "text": "Have each server keep its own counter starting from zero",
+              "feedback": "Two servers would then hand out the same numbers, and so the same codes."
+            },
+            {
+              "text": "Keep the counter in the cache",
+              "feedback": "A cached copy of a counter is out of date as soon as any server increments it, so servers would hand out duplicates."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You describe one workable scheme, usually hash-and-check or a counter in base62, and can say how uniqueness is guaranteed.",
+        "senior": "You compare the options and choose one for stated reasons: a hash needs a database check on every write and collides more often as the space fills; a counter is unique by construction but needs range allocation to scale and scrambling to be unguessable. You also handle custom aliases (a uniqueness check on the same table) and say whether the same long URL submitted twice gets the same code."
+      },
+      "sayIt": "\"I'd use a counter encoded in base62, seven characters. Each app server takes a block of a million IDs from a coordinator, so there is no per-request bottleneck, and I'd scramble the ID before encoding so codes can't be walked in sequence.\"",
+      "takeaway": "Know two ways to generate codes and the trade-off between them: collisions versus predictability."
+    },
+    {
+      "id": "data-and-sharding",
+      "title": "Deep dive: the data, and outgrowing one database",
+      "stage": "Deep dive",
+      "concept": [
+        "The second deep dive is usually the data: what you store, in what kind of database, and what happens when it outgrows one machine.",
+        "The record is small: short code (the key), long URL, creation time, expiry time, and perhaps an owner. Every redirect is the same query: given a short code, return the long URL. There are no joins and no queries across records.",
+        "That is a key-value lookup, so a key-value or wide-column store such as DynamoDB or Cassandra fits well and spreads data across machines for you. A relational database also works at this size, but you would have to split it yourself once it outgrows one machine. Splitting data across several databases is called sharding or partitioning.",
+        "Sharding is also the answer to the write limit: with several primaries, each takes a share of the writes."
+      ],
+      "questions": [
+        {
+          "kind": "choice",
+          "prompt": "You shard the data across eight databases. Which field should decide the shard a record lives on?",
+          "options": [
+            {
+              "text": "The short code",
+              "correct": true,
+              "feedback": "Yes. A redirect only knows the short code, so hashing it tells you exactly which shard to ask. Any other choice would force a redirect to ask all eight."
+            },
+            {
+              "text": "The creation date",
+              "feedback": "Then every new link lands on the newest shard, which takes all the writes and most of the reads while the others sit idle. And a redirect, which doesn't know the date, wouldn't know where to look."
+            },
+            {
+              "text": "The long URL",
+              "feedback": "A redirect starts from the short code and doesn't know the long URL, so it couldn't find the right shard."
+            },
+            {
+              "text": "The owner's user ID",
+              "feedback": "A redirect doesn't know who created the link, so it would have to ask every shard."
+            }
+          ]
+        },
+        {
+          "kind": "choice",
+          "prompt": "You choose the shard with hash(code) mod 8. Later you add a ninth database. What goes wrong?",
+          "options": [
+            {
+              "text": "Almost every record now maps to a different shard and has to be moved",
+              "correct": true,
+              "feedback": "Yes. Changing the divisor changes the answer for nearly every key. Consistent hashing fixes this: adding a ninth shard moves only about one ninth of the data."
+            },
+            {
+              "text": "Nothing; new records simply go to the new shard",
+              "feedback": "Existing codes would also be looked up with mod 9, and most of them would point to a shard that doesn't hold them."
+            },
+            {
+              "text": "Writes get slower",
+              "feedback": "The real problem is that lookups for existing links would go to the wrong shard."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You define the record, choose a database for a stated reason, and know that sharding by the lookup key is how you scale beyond one machine.",
+        "senior": "You tie the choice to the access pattern and the estimates: 3 TB, 6 billion rows, one lookup key. You explain why the shard key must be the short code, how consistent hashing limits data movement when shards are added, how one extremely popular link is handled (the cache absorbs it), and how expired links are removed (a background job deleting in small batches)."
+      },
+      "sayIt": "\"It's a pure key-value lookup on the short code with no joins, so I'd use a key-value store partitioned on a hash of the short code. That spreads both the 3 TB and the writes, and every redirect goes to exactly one partition.\"",
+      "takeaway": "Choose the database from the access pattern, and shard on the key you look things up by."
+    },
+    {
+      "id": "cdn",
+      "title": "A CDN, and what it costs",
+      "stage": "High-level design",
+      "setup": { "reviveAll": true, "cacheHitRate": 0.9 },
+      "concept": [
+        "One component is left: the CDN, a network of servers close to users around the world. A short link always redirects to the same place, so a CDN can remember the redirect and answer it at the edge, before the request ever reaches your load balancer.",
+        "In this simulation a CDN answers half of all reads itself."
+      ],
+      "predict": {
+        "prompt": "You put a CDN between the Client and the Load Balancer. What do you give up?",
+        "options": [
+          {
+            "text": "Nothing; it is purely an improvement",
+            "feedback": "It cuts load and latency, but the requests it answers at the edge never reach you."
+          },
+          {
+            "text": "You stop seeing the clicks it answers, and expired links may keep working there",
+            "correct": true,
+            "feedback": "This is the same trade-off as 301 versus 302: less load in exchange for less visibility and control."
+          },
+          {
+            "text": "Writes get slower",
+            "feedback": "Writes pass straight through the CDN with only a small extra hop."
+          }
+        ]
+      },
+      "task": {
+        "steps": [
+          "Add a CDN.",
+          "Click the line from Client to Load Balancer and press Delete. Then connect Client to CDN, and CDN to Load Balancer.",
+          "Compare the load on the Load Balancer and App Servers with what it was."
+        ],
+        "checks": [
+          { "type": "connected", "component": "cdn", "label": "A CDN is connected" },
+          { "type": "traffic", "min": 3900, "label": "Traffic is at least 3,900 req/s" },
+          { "type": "utilization", "component": "appServer", "max": 0.4, "label": "Every App Server is under 40%" },
+          { "type": "errorRate", "max": 0.001, "label": "No requests are failing" }
+        ]
+      },
+      "reveal": [
+        "Half the reads are now answered at the edge, so your own servers carry about 1,970 requests a second where they carried 3,900. You could run fewer app servers.",
+        "Whether that is a good trade depends on the requirements. If the product counts every click or needs links to expire promptly, a CDN works against you unless you keep its cache times short. An interviewer wants to hear \"it depends\" followed by what it depends on."
+      ],
+      "levels": {
+        "mid": "You know a CDN serves cacheable responses close to users and takes load off your own servers.",
+        "senior": "You tie the decision to the requirements you gathered at the start. You also extend the idea: users far from your one region get slow redirects, so at global scale you would run the read path in several regions with the data replicated between them."
+      },
+      "takeaway": "Every component buys something and costs something. Say both."
+    },
+    {
+      "id": "wrap-up",
+      "title": "The whole answer, out loud",
+      "stage": "Putting it together",
+      "concept": [
+        "You have now been through every stage of the interview for this problem. Here is the whole answer in the order you would give it.",
+        "Requirements: create a short link and redirect it. Redirects must be fast and highly available. Reads outnumber writes 100 to 1.",
+        "Estimates: about 40 writes and 4,000 reads a second, and 3 TB over five years. A read-heavy system.",
+        "API: a POST to create a link, and a GET on the short code that returns a 302.",
+        "High-level design: a load balancer, six stateless app servers, a cache at a 90% hit rate, and a primary database with two read replicas.",
+        "Deep dive: counter-based codes in base62 with range allocation and scrambling, stored in a key-value store partitioned on the short code.",
+        "Bottlenecks and failures: the hit rate protects the database, replicas cover a cache failure, headroom covers a lost server, and losing the primary stops writes but not redirects.",
+        "Now practise. Switch to Sandbox, clear the canvas, and rebuild the design from nothing while explaining each step out loud as if to an interviewer. Aim to finish in 35 minutes."
+      ],
+      "questions": [
+        {
+          "kind": "choice",
+          "prompt": "An interviewer asks: \"Why do you have read replicas if the cache already handles the reads?\" Which answer is strongest?",
+          "options": [
+            {
+              "text": "Replicas are a best practice for databases",
+              "feedback": "That gives no reason. Interviewers mark down components that are justified by habit."
+            },
+            {
+              "text": "The cache can fail or restart empty, and without replicas the primary would get 3,900 req/s against a capacity of 2,000",
+              "correct": true,
+              "feedback": "Yes. It names the failure, gives the number, and shows the replicas are there for a reason you have tested."
+            },
+            {
+              "text": "They make writes faster",
+              "feedback": "Replicas don't take writes."
+            }
+          ]
+        }
+      ],
+      "levels": {
+        "mid": "You can deliver this whole answer in order, in about 35 minutes, and explain any component when asked.",
+        "senior": "You deliver it while steering: you say which parts you will go deep on and why, attach a number to each decision, bring up the failure cases yourself, and close with what you would revisit if scale grew tenfold (partitioning the database, more regions)."
+      },
+      "takeaway": "Being able to say all of this out loud, unprompted and in order, is the skill the interview tests."
+    }
+  ]
+}

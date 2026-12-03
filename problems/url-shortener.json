@@ -1,0 +1,152 @@
+{
+  "id": "url-shortener",
+  "title": "Design a URL Shortener",
+  "notesChapter": 8,
+  "summary": "A service like bit.ly: users submit a long URL and get a short link; anyone visiting the short link is redirected to the original.",
+  "requirements": {
+    "functional": [
+      "Given a long URL, return a unique short URL.",
+      "Visiting a short URL redirects to the original long URL.",
+      "Links can optionally expire.",
+      "Optional: custom aliases chosen by the user."
+    ],
+    "nonFunctional": [
+      "Redirects must be fast (well under 100 ms at the median).",
+      "Highly available: a redirect failing is worse than a link taking a moment to become active.",
+      "Short codes must not be guessable in sequence.",
+      "Once created, a link's mapping never changes."
+    ],
+    "outOfScope": [
+      "User accounts and billing",
+      "Click analytics dashboards",
+      "Spam and abuse detection"
+    ]
+  },
+  "scale": {
+    "newUrlsPerMonth": 100000000,
+    "readWriteRatio": 100,
+    "writesPerSecond": 39,
+    "readsPerSecond": 3858,
+    "designTrafficRps": 3900,
+    "peakMultiplier": 3,
+    "recordSizeBytes": 500,
+    "retentionYears": 5,
+    "totalRecords": 6000000000,
+    "totalStorageTb": 3,
+    "given": [
+      "100 million new URLs a month.",
+      "100 redirects (reads) for every new URL (write).",
+      "Links are kept for 5 years.",
+      "Each stored record is about 500 bytes.",
+      "Peak traffic is about 3 times the average."
+    ],
+    "notes": [
+      "100M new URLs/month ÷ ~2.6M seconds/month ≈ 39 writes/s.",
+      "100 reads per write ≈ 3,858 reads/s, so about 3,900 req/s in total on average.",
+      "Peaks are assumed to be about 3× the average, roughly 11,700 req/s.",
+      "100M/month × 12 × 5 years = 6 billion records × 500 bytes ≈ 3 TB.",
+      "7 characters of base62 give 62^7 ≈ 3.5 trillion codes, far more than 6 billion."
+    ]
+  },
+  "api": [
+    {
+      "method": "POST",
+      "path": "/api/v1/urls",
+      "request": "{ longUrl, customAlias?, expiresAt? }",
+      "response": "201 { shortUrl }",
+      "kind": "write"
+    },
+    {
+      "method": "GET",
+      "path": "/{shortCode}",
+      "request": "",
+      "response": "301 or 302 redirect with a Location header",
+      "kind": "read"
+    }
+  ],
+  "expectedComponents": [
+    { "type": "client", "required": true, "why": "Source of traffic." },
+    { "type": "loadBalancer", "required": true, "why": "One app server can't carry 3,900 req/s, and you need to survive a server dying." },
+    { "type": "appServer", "required": true, "why": "Runs the shorten and redirect logic; you need several." },
+    { "type": "cache", "required": true, "why": "Reads outnumber writes 100:1 and popular links are requested repeatedly, so most redirects never need the database." },
+    { "type": "database", "required": true, "why": "Durable store for the code → URL mapping." },
+    { "type": "readReplica", "required": false, "why": "Extra read capacity and a fallback if the cache is cold or down." },
+    { "type": "cdn", "required": false, "why": "Can answer popular redirects at the edge, at the cost of losing per-click visibility." },
+    { "type": "queue", "required": false, "why": "Writes are only ~39/s here, so a queue is rarely justified; useful for side work such as analytics events." }
+  ],
+  "failureDrills": [
+    {
+      "id": "kill-cache",
+      "title": "The cache goes down",
+      "setup": { "trafficRps": 3900, "killType": "cache" },
+      "question": "Before you kill it: how much load will the database take, and will it survive?",
+      "whatToNotice": "Every read that the cache was absorbing now hits the database at once. Database load jumps roughly tenfold, and the design only survives if replicas or spare capacity can take it."
+    },
+    {
+      "id": "kill-app-server",
+      "title": "One app server dies",
+      "setup": { "trafficRps": 3900, "killType": "appServer" },
+      "question": "What happens to that server's share of the traffic?",
+      "whatToNotice": "The load balancer shifts its share onto the survivors. If they were already near capacity they tip over too, which is why you run with headroom (N+1)."
+    },
+    {
+      "id": "traffic-spike",
+      "title": "A link goes viral",
+      "setup": { "trafficRps": 12000 },
+      "question": "At three times normal traffic, which component turns red first?",
+      "whatToNotice": "Whatever has the least headroom breaks first, and fixing it moves the bottleneck to the next weakest component."
+    },
+    {
+      "id": "cold-cache",
+      "title": "The cache restarts empty",
+      "setup": { "trafficRps": 3900, "cacheHitRate": 0.2 },
+      "question": "The cache is up but almost empty. What does the database see?",
+      "whatToNotice": "A low hit rate is nearly as bad as no cache. Hit rate, not just having a cache, is what protects the database."
+    },
+    {
+      "id": "kill-database",
+      "title": "The primary database fails",
+      "setup": { "trafficRps": 3900, "killType": "database" },
+      "question": "Which requests still succeed, and which fail?",
+      "whatToNotice": "Cache hits and read replicas keep serving redirects, but every new link fails until a replica is promoted to primary."
+    }
+  ],
+  "rubric": [
+    {
+      "id": "requirements",
+      "name": "Requirements",
+      "strong": "Asks clarifying questions, separates functional from non-functional requirements, and states what is out of scope before designing.",
+      "weak": "Starts drawing boxes immediately, or never mentions availability and latency goals."
+    },
+    {
+      "id": "estimates",
+      "name": "Estimates",
+      "strong": "Derives writes/s, reads/s and storage from the given scale, and uses those numbers to justify later choices.",
+      "weak": "Skips the math, or produces numbers that never influence the design."
+    },
+    {
+      "id": "api",
+      "name": "API design",
+      "strong": "Defines the create and redirect endpoints with inputs, outputs and status codes, and can explain 301 versus 302.",
+      "weak": "Vague endpoints with no request or response shapes."
+    },
+    {
+      "id": "high-level-design",
+      "name": "High-level design",
+      "strong": "A complete request path from client to database where every component has a stated reason for being there.",
+      "weak": "Missing pieces, or components added because they are fashionable and not because the numbers call for them."
+    },
+    {
+      "id": "deep-dive",
+      "name": "Deep dive",
+      "strong": "Explains short-code generation (hash versus counter with base62), collision handling, the data model, and the choice of database.",
+      "weak": "Cannot say how a short code is produced or why it will be unique."
+    },
+    {
+      "id": "bottlenecks",
+      "name": "Bottlenecks and failures",
+      "strong": "Identifies the first component to saturate, what happens when the cache or a server dies, and how the design degrades.",
+      "weak": "Claims the design 'scales' without saying where it breaks or what a failure looks like."
+    }
+  ]
+}

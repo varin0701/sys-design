@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+.DS_Store
+*.local
+
+# Someone else's notes, cloned for reading in the Library. Not part of this project.
+notes-source
