@@ -153,6 +153,22 @@ describe('number answers', () => {
     expect(checkNumber(question, '39,000')).toBe('high');
     expect(checkNumber(question, 'lots')).toBe('invalid');
   });
+
+  it('accepts a count written out in full when the unit already says "million"', () => {
+    const millions: NumberQuestion = { ...question, unit: 'million objects', min: 580, max: 780 };
+    expect(checkNumber(millions, '680')).toBe('correct');
+    expect(checkNumber(millions, '680 million')).toBe('correct');
+    expect(checkNumber(millions, '680,000,000')).toBe('correct');
+    expect(checkNumber(millions, '0.68 billion')).toBe('correct');
+    expect(checkNumber(millions, '68')).toBe('low');
+    expect(checkNumber(millions, '6,800,000,000')).toBe('high');
+
+    const small: NumberQuestion = { ...question, unit: 'million updates/s', min: 2.9, max: 4 };
+    expect(checkNumber(small, '3.5')).toBe('correct');
+    expect(checkNumber(small, '3.5m')).toBe('correct');
+    expect(checkNumber(small, '3,500,000')).toBe('correct');
+    expect(checkNumber(small, '35')).toBe('high');
+  });
 });
 
 describe('step completion', () => {

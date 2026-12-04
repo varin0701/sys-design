@@ -1,0 +1,136 @@
+{
+  "id": "object-storage",
+  "title": "Design S3-like Object Storage",
+  "summary": "A storage service like Amazon S3: buckets that hold immutable objects of any size, reached over HTTP and protected against hardware failure.",
+  "notesChapter": 24,
+  "scale": {
+    "readWriteRatio": 19,
+    "designTrafficRps": 430,
+    "given": [
+      "100 PB of storage in the first year, with 40% of it in use.",
+      "Objects are 20% small (about 0.5 MB), 60% medium (about 32 MB) and 20% large (about 200 MB).",
+      "About 1 KB of metadata per object.",
+      "Six nines of durability (99.9999%) and four nines of availability (99.99%).",
+      "Objects are written once and read many times: about 95% of operations are reads."
+    ],
+    "notes": [
+      "Average object: 0.2 × 0.5 + 0.6 × 32 + 0.2 × 200 = 0.1 + 19.2 + 40 = 59.3 MB.",
+      "40% of 100 PB = 40 PB = 40 billion MB. 40 billion ÷ 59.3 ≈ 675 million objects, or about 680 million with the average rounded to 59 MB.",
+      "680 million × 1 KB = 680 GB of metadata, tiny beside the object data.",
+      "Spread over a year, 680 million uploads ÷ 31.5 million seconds ≈ 21.6 a second; if those are the 5% of operations that are writes, the total is about 430 requests/s."
+    ]
+  },
+  "practice": {
+    "prompt": "Design an object storage service like Amazon S3.",
+    "difficulty": "Advanced",
+    "topics": ["Replication", "Erasure coding", "Metadata"],
+    "clarify": [
+      { "ask": "Which features are in scope?", "answer": "Creating buckets, uploading and downloading objects, listing the objects in a bucket, and object versioning." },
+      { "ask": "How big are the objects?", "answer": "Anything from tiny to huge, and both must be stored efficiently. Assume 20% are small (about 0.5 MB), 60% medium (about 32 MB) and 20% large (about 200 MB)." },
+      { "ask": "How much data do we store?", "answer": "Plan for 100 PB of storage in the first year. When you count objects, assume 40% of it is in use." },
+      { "ask": "What durability and availability do we need?", "answer": "Six nines of durability (99.9999%) and four nines of availability (99.99%)." },
+      { "ask": "Can an object be changed after it is uploaded?", "answer": "No. Objects are immutable. You replace one with a new upload, or keep both as versions." },
+      { "ask": "What does the traffic look like?", "answer": "Write once, read many times. About 95% of operations are reads." },
+      { "ask": "How much metadata does an object carry?", "answer": "About 1 KB each: its name, size, owner and where its bytes live." },
+      { "ask": "Does storage cost matter?", "answer": "Yes. Keep the disk overhead as low as you can without giving up durability." }
+    ],
+    "functional": [
+      { "text": "Create buckets, which are named containers for objects.", "keywords": ["bucket", "container", "namespace"] },
+      { "text": "Upload and download objects by bucket and object name.", "keywords": ["upload", "download", "put+get", "store object", "store an object", "read and write", "write and read"] },
+      { "text": "List the objects in a bucket, filtered by name prefix.", "keywords": ["list", "prefix", "browse"] },
+      { "text": "Keep several versions of an object.", "keywords": ["version", "revision", "older copies"], "must": false },
+      { "text": "Handle both very small and very large objects, with multipart upload for the large ones.", "keywords": ["multipart", "multi-part", "large object", "large file", "small and large", "any size", "chunk"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Durable: six nines, so stored data is practically never lost.", "keywords": ["durab", "six nines", "6 nines", "99.9999", "never lose", "data loss", "lost"] },
+      { "text": "Highly available: four nines.", "keywords": ["availab", "four nines", "4 nines", "uptime"] },
+      { "text": "Storage efficient: low disk overhead and low cost per byte.", "keywords": ["efficien", "cost", "cheap", "overhead"] },
+      { "text": "Scales to 100 PB and hundreds of millions of objects.", "keywords": ["scal", "100 pb", "petabyte", "billion", "million"], "must": false },
+      { "text": "Strong consistency: a successful upload can be read back straight away.", "keywords": ["consisten", "read-after-write", "read after write", "read back"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "Objects are 20% small (about 0.5 MB), 60% medium (about 32 MB) and 20% large (about 200 MB). What is the average object size, in megabytes?",
+        "unit": "MB",
+        "min": 51,
+        "max": 68,
+        "hint": "A weighted average: 0.2 × 0.5, plus 0.6 × 32, plus 0.2 × 200.",
+        "working": "0.2 × 0.5 + 0.6 × 32 + 0.2 × 200 = 0.1 + 19.2 + 40 = 59.3 MB. The large objects dominate."
+      },
+      {
+        "kind": "number",
+        "prompt": "The service has 100 PB of storage at 40% usage, and the average object is about 59 MB. About how many objects does it hold?",
+        "unit": "million objects",
+        "min": 580,
+        "max": 780,
+        "hint": "40% of 100 PB is 40 PB. One petabyte is a billion megabytes.",
+        "working": "40 PB = 40 billion MB. 40,000,000,000 ÷ 59 ≈ 680 million objects (675 million with the unrounded 59.3 MB)."
+      },
+      {
+        "kind": "number",
+        "prompt": "Each of about 680 million objects has 1 KB of metadata. About how much metadata in total, in gigabytes?",
+        "unit": "GB",
+        "min": 580,
+        "max": 780,
+        "hint": "One gigabyte is a million kilobytes.",
+        "working": "680,000,000 × 1 KB = 680 million KB = 680 GB, about 0.68 TB. Metadata is tiny beside 40 PB of object data, so the two are stored and scaled separately."
+      }
+    ],
+    "api": [
+      { "text": "PUT /bucket-name/object-name uploads an object, with the bytes in the request body and an authorisation header.", "keywords": ["put", "upload", "post"] },
+      { "text": "GET on the same path downloads the object.", "keywords": ["get", "download", "fetch", "retrieve"] },
+      { "text": "PUT /bucket-name creates a bucket, and GET /bucket-name with a prefix lists its objects a page at a time.", "keywords": ["create bucket", "create a bucket", "creates a bucket", "list", "prefix", "pagin"], "must": false },
+      { "text": "Large objects use multipart upload: start an upload, send the parts separately, then complete it with the list of part checksums.", "keywords": ["multipart", "multi-part", "parts", "chunk", "upload id", "etag"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A load balancer and stateless API servers that coordinate each request.", "keywords": ["load balancer", "stateless", "api server", "api service", "api gateway"], "must": false, "why": "They hold no data, so they scale by adding machines, and they call the other services in the right order." },
+        { "text": "An identity and access service that checks who is calling and what they may do.", "keywords": ["iam", "identity", "auth", "permission", "access control"], "must": false, "why": "Every bucket has an owner, and each request must be checked before any bytes move." },
+        { "text": "A metadata store that maps bucket and object name to the object's ID.", "keywords": ["metadata", "meta data", "name to id", "index"], "why": "Names and versions are small and looked up by name, so they belong in a database, sharded by a hash of bucket and object name." },
+        { "text": "A separate data store that keeps the object bytes on data nodes, addressed by ID.", "keywords": ["data store", "data node", "storage node", "data service", "blob", "separate+metadata"], "why": "Bytes and metadata grow at very different rates, so keeping them apart lets each scale on its own." },
+        { "text": "A placement service that follows the data nodes by heartbeat and decides which nodes hold each object.", "keywords": ["placement", "heartbeat", "cluster map", "consistent hash", "which node"], "must": false, "why": "Something has to know the cluster layout, spread copies across failure domains and notice dead nodes." },
+        { "text": "Each object is written to a primary data node and replicated to two more before the upload is acknowledged.", "keywords": ["replica", "replicat", "copies", "primary", "erasure"], "why": "One disk fails far too often for six nines, and waiting for the copies gives strong consistency." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "How do you reach six nines of durability, and how could you get there with less disk than three full copies?",
+        "points": [
+          { "text": "Keep three copies of every object: with about 0.81% of disks failing in a year, losing all three is rare enough for roughly six nines.", "keywords": ["three copies", "3 copies", "replica", "replicat", "triple", "3x"] },
+          { "text": "Put the copies in different failure domains: separate racks, data centres or zones.", "keywords": ["failure domain", "rack", "zone", "data centre", "data center", "datacenter", "region"] },
+          { "text": "Erasure coding, for example 8 data chunks plus 4 parity chunks, survives four lost chunks with 50% extra disk instead of 200%, at the price of slower reads and more computation.", "keywords": ["erasure", "parity", "reed"] },
+          { "text": "Checksums on every object catch silent corruption, so a bad copy is detected and rebuilt.", "keywords": ["checksum", "corrupt", "crc", "md5", "bit rot"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Most objects are small. How does a data node keep hundreds of millions of small objects on disk and find one again quickly?",
+        "points": [
+          { "text": "One file per object is wasteful: each small file takes a whole disk block and an inode, and file systems cope badly with huge numbers of files.", "keywords": ["inode", "block", "one file per", "file per object", "too many files", "many small files"] },
+          { "text": "Append many objects into one large file, and start a new file when it reaches a few gigabytes.", "keywords": ["append", "merge", "large file", "big file", "pack", "write-ahead", "wal", "segment"] },
+          { "text": "A lookup table maps object ID to file name, offset and size, kept in a small local database such as SQLite on each data node.", "keywords": ["offset", "lookup table", "mapping table", "sqlite", "rocksdb", "index"] },
+          { "text": "A delete only marks the object; compaction later copies the live objects to a new file and reclaims the space.", "keywords": ["compact", "garbage", "gc", "marks", "reclaim", "tombstone"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A data node dies and its disks are gone. What happens?",
+        "points": [
+          { "text": "The placement service stops receiving its heartbeats and takes the node out of the cluster map.", "keywords": ["heartbeat", "placement", "detect", "cluster map", "health check"] },
+          { "text": "Reads and writes carry on from the other replicas, so no data is lost.", "keywords": ["replica", "other copies", "other nodes", "remaining", "secondary", "secondaries", "copies"] },
+          { "text": "The lost copies are rebuilt on healthy nodes, from the surviving replicas or the remaining erasure-coded chunks, to restore full redundancy.", "keywords": ["rebuil", "re-replicat", "rereplicat", "restore", "repair", "reconstruct", "recover"] }
+        ]
+      },
+      {
+        "prompt": "A client is uploading a 10 GB object in parts and the connection drops halfway. What happens?",
+        "points": [
+          { "text": "Only the missing parts are sent again, because each part is uploaded and checked on its own.", "keywords": ["retry", "resend", "re-send", "missing part", "failed part", "resume", "sent again"] },
+          { "text": "The object does not exist until the complete request arrives, so readers never see a half-uploaded object.", "keywords": ["complete", "not visible", "never see", "atomic", "partial", "half-uploaded", "commit"] },
+          { "text": "Parts from uploads that are never finished are orphans, and a garbage collector removes them.", "keywords": ["garbage", "orphan", "clean", "gc", "expire", "abort"], "must": false }
+        ]
+      }
+    ]
+  }
+}

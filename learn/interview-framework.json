@@ -1,0 +1,210 @@
+{
+  "id": "interview-framework",
+  "track": "foundations",
+  "order": 1,
+  "title": "How a system design interview works",
+  "summary": "Six stages, in the same order every time, that turn a one-line prompt into a design you can defend.",
+  "minutes": 14,
+  "notesChapters": [3, 8],
+  "usedIn": ["url-shortener", "news-feed", "chat-system", "rate-limiter"],
+  "sections": [
+    {
+      "heading": "What the interview is, and what is scored",
+      "paragraphs": [
+        "A system design interview is a conversation of 45 to 60 minutes. You are given a one-line prompt, such as \"design a URL shortener\", and asked to work out a system that could run it for millions of users. The prompt is vague on purpose. There is no single correct answer, and nobody expects a finished design.",
+        "The interviewer is scoring how you work. They look for whether you find out what is needed before you build, whether your numbers drive your choices, whether you can say what each choice costs, and whether you see how the design fails. A plain design with sound reasons beats an elaborate one without them.",
+        "The dependable way to show all of that is to go through the same six stages every time. This lesson follows them with one example: a URL shortener, a service that turns a long web address into a short link and sends anyone who visits the link to the original."
+      ]
+    },
+    {
+      "heading": "Six stages and a clock",
+      "paragraphs": [
+        "Each stage produces something the next one uses. Requirements supply the inputs for estimates. Estimates show which parts of the design need care. The API fixes what the system must do, and the high-level design shows how. The times below suit a 45 minute interview.",
+        "Watch the clock. A common way to fail is to spend 20 minutes on requirements and estimates and never reach the deep dive, where most of the score is decided."
+      ],
+      "table": {
+        "columns": ["Stage", "Minutes", "What you produce"],
+        "rows": [
+          ["1. Requirements", "5", "A written list: what it does, how well, what is left out"],
+          ["2. Estimates", "5", "Requests per second, storage, reads per write"],
+          ["3. API", "5", "The main requests, with inputs and outputs"],
+          ["4. High-level design", "10", "A diagram of the whole request path"],
+          ["5. Deep dive", "15", "One or two hard parts worked out in detail"],
+          ["6. Bottlenecks and failures", "5", "What breaks first, and what happens when a part dies"]
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "The six stages in order, with a time budget for a 45 minute interview. The deep dive gets the largest share.",
+        "nodes": [
+          { "id": "req", "label": "1. Requirements", "column": 0, "note": "5 min" },
+          { "id": "est", "label": "2. Estimates", "column": 0, "note": "5 min" },
+          { "id": "api", "label": "3. API", "column": 1, "note": "5 min" },
+          { "id": "hld", "label": "4. High-level design", "column": 1, "note": "10 min" },
+          { "id": "deep", "label": "5. Deep dive", "column": 2, "note": "15 min" },
+          { "id": "fail", "label": "6. Bottlenecks", "column": 2, "note": "5 min, with failures" }
+        ],
+        "edges": [
+          { "from": "req", "to": "est" },
+          { "from": "est", "to": "api" },
+          { "from": "api", "to": "hld" },
+          { "from": "hld", "to": "deep" },
+          { "from": "deep", "to": "fail" }
+        ]
+      }
+    },
+    {
+      "heading": "Stage 1: requirements",
+      "paragraphs": [
+        "Begin by asking questions and writing the answers where the interviewer can see them. Requirements come in two kinds, and you need both.",
+        "Functional requirements are what the system does: the actions a user can take. Find them by asking who uses the system and which two or three actions matter most. Then say what you are leaving out, so the scope is agreed.",
+        "Non-functional requirements are how well it must do those things. Ask how many users or requests there are, how fast a response must be, how often the system may be down, whether a reader may see slightly old data, and whether anything may ever be lost. These decide the architecture. Two systems with identical features and different non-functional requirements look nothing alike."
+      ],
+      "example": {
+        "title": "Requirements for the URL shortener",
+        "lines": [
+          "Functional: create a short link from a long URL. Visiting a short link redirects to the original.",
+          "Out of scope, agreed aloud: user accounts, click analytics, spam detection.",
+          "Scale: 100 million new links a month, about 100 visits per link, kept for 5 years.",
+          "Latency: a redirect takes well under 100 ms.",
+          "Availability: a redirect should practically never fail.",
+          "Durability: a link, once created, is never lost and never changes."
+        ]
+      }
+    },
+    {
+      "heading": "Stage 2: estimates",
+      "paragraphs": [
+        "Turn the scale figures into three numbers: writes per second, reads per second and total storage. Round hard. The aim is to learn the size of the problem and which side of it is heavy.",
+        "The worked example arrives at 39 writes a second, 3,900 reads a second and 3 TB. Say what each means. Reads outnumber writes 100 to 1, so the read path deserves a cache. 39 writes a second is small, so one database can take them. 3 TB fits on one large database server, so splitting the data is not urgent. An estimate that changes no decision was not worth the time."
+      ],
+      "example": {
+        "title": "Estimates for the URL shortener",
+        "lines": [
+          "A month has about 2.6 million seconds.",
+          "Writes: 100,000,000 ÷ 2,600,000 ≈ 39 new links a second.",
+          "Reads: 39 × 100 ≈ 3,900 redirects a second.",
+          "Records: 100 million × 12 months × 5 years = 6 billion.",
+          "Storage: 6 billion × 500 bytes = 3 TB."
+        ]
+      }
+    },
+    {
+      "heading": "Stage 3: the API",
+      "paragraphs": [
+        "The API is the list of requests a client can send and what comes back. Writing it down makes the functional requirements exact, and each request becomes a path you must be able to trace through your diagram.",
+        "Keep to the two or three calls that matter. For each, give the method, the path, the input and the output, and note whether it is a read or a write."
+      ],
+      "example": {
+        "title": "API for the URL shortener",
+        "lines": [
+          "POST /api/v1/urls with body { longUrl }. Returns 201 and { shortUrl }. A write.",
+          "GET /{shortCode}. Returns a redirect with the long URL in the Location header. A read.",
+          "A 301 redirect is permanent: browsers remember it and stop asking. A 302 is temporary: every visit still reaches the service, which you need if visits are ever counted."
+        ]
+      }
+    },
+    {
+      "heading": "Stage 4: high-level design",
+      "paragraphs": [
+        "Now draw the boxes. Start with the simplest path that serves the API: a client, a load balancer that spreads requests over several application servers, and a database. Then add only what the estimates call for. Here that is a cache, a store of recent answers held in memory, because nearly every request is a repeated read.",
+        "Walk one write and one read through the drawing aloud. A new link goes through the load balancer to an app server, which generates a code and stores it in the database. A redirect reaches an app server, which checks the cache and reads the database only when the cache has no answer. Then ask the interviewer whether the outline looks reasonable before going deeper."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "The high-level design carrying the estimated 3,900 requests a second. Six app servers each run at 65%, and the cache answers 90% of reads, so the database is lightly loaded.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "cache", "type": "cache" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"], ["app6", "cache"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"], ["app6", "db"]
+        ],
+        "trafficRps": 3900,
+        "cacheHitRate": 0.9
+      }
+    },
+    {
+      "heading": "Stage 5: the deep dive",
+      "paragraphs": [
+        "The interviewer will pick a part to examine, or ask which you think is hardest. Have an answer ready: the piece that is particular to this problem, not the load balancer every design has.",
+        "For the URL shortener that is how short codes are made. One option hashes the long URL and keeps the first seven characters, which needs a check for two URLs that produce the same code. The other gives each link the next number from a counter and writes it in base 62, using digits and both cases of letters. Seven such characters give 62^7, about 3.5 trillion codes, against 6 billion needed.",
+        "Whatever the topic, go deep the same way: lay out two options, compare them against the requirements, choose one, and say what the choice costs. The counter never collides, but it hands out codes in a guessable sequence, so you would explain how to hide the order."
+      ]
+    },
+    {
+      "heading": "Stage 6: bottlenecks and failures",
+      "paragraphs": [
+        "Finish by attacking your own design. Go through the diagram and put two tests to each box: traffic triples, and this box dies.",
+        "In the example, the cache is what protects the database. If the cache dies or restarts empty, the database receives about nine times its usual load, so it needs read-only copies or spare capacity. The one database is also a single point of failure, meaning a part whose loss stops everything, so it needs a standby copy that can take over. Close with a one-minute summary of the design and what you would improve with more time."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same design with the cache dead. Every read falls through to the database, which is asked for almost twice what it can do, and nearly half of all requests fail.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "cache", "type": "cache" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"], ["app6", "cache"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"], ["app6", "db"]
+        ],
+        "trafficRps": 3900,
+        "cacheHitRate": 0.9,
+        "killed": ["cache"]
+      }
+    },
+    {
+      "heading": "Habits that hold it together",
+      "paragraphs": [
+        "Think aloud. The interviewer can only score reasoning they hear, and five silent minutes look like being stuck. Treat them as a colleague: offer a choice, give your reason, and check whether they want more detail there or somewhere else."
+      ],
+      "points": [
+        "Write requirements and numbers down, and point back to them when you make a choice.",
+        "Give every component a reason. If you cannot say why a box is there, remove it.",
+        "State the cost of each decision along with the benefit.",
+        "When you do not know something, say so and reason from what you do know.",
+        "Take hints. They usually mean the interviewer sees a gap or wants to move on."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Before I design anything, I'd like to confirm what we are building. I'll write down the main features, then the scale, latency and availability targets, and say what I'm treating as out of scope. After that I'll do a quick estimate so the numbers can guide the design.",
+    "mid": "You follow the stages in order, ask sensible clarifying questions, produce rough estimates, and reach a working high-level design with a correct request path.",
+    "senior": "You lead the conversation. Your non-functional requirements and estimates visibly drive each choice, you pick the deep-dive topic that carries the most risk, you state trade-offs without being asked, and you finish by naming the bottlenecks and failure modes of your own design.",
+    "mistakes": [
+      "Drawing boxes in the first minute, before asking what the system must do or how big it is.",
+      "Doing estimates and then never using the numbers to justify a decision.",
+      "Spending so long on requirements and the API that no time is left for the deep dive.",
+      "Going quiet while thinking, so the interviewer cannot follow or help."
+    ]
+  },
+  "recap": [
+    "The stages are requirements, estimates, API, high-level design, deep dive, then bottlenecks and failures.",
+    "Functional requirements are what the system does; non-functional requirements are how well, and they shape the architecture.",
+    "Every estimate should lead to a decision, and every box should have a reason.",
+    "Most of the score comes from the deep dive, so protect about 15 minutes for it.",
+    "Think aloud, and state what each choice costs."
+  ]
+}

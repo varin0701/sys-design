@@ -1,0 +1,186 @@
+{
+  "id": "cdn",
+  "track": "patterns",
+  "group": "Serving traffic",
+  "order": 3,
+  "title": "Content delivery networks",
+  "summary": "Serve files that are the same for everyone from cache servers near each user, so they arrive quickly and never touch your own servers.",
+  "minutes": 14,
+  "notesChapters": [1, 14],
+  "usedIn": ["youtube", "google-maps", "news-feed", "url-shortener"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Your servers sit in one or two places and your users are everywhere. A request from Sydney to a server in Virginia travels about 16,000 km each way. The round trip takes roughly 200 milliseconds before the server has done any work, a new HTTPS connection needs several round trips, and one page may load dozens of images, scripts and stylesheets.",
+        "Most of those files are static, meaning identical for every user and unchanged between requests. Serving them from your own servers spends capacity and bandwidth on work that needs no computation.",
+        "A content delivery network, or CDN, is a network of cache servers in hundreds of locations around the world, run by a provider such as Cloudflare, Akamai or Amazon CloudFront. Each location is called an edge. Users fetch your files from the nearest edge, perhaps 10 to 20 milliseconds away."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "Without a CDN, all 2,600 requests a second reach your own servers. The app servers cope, but the database can serve only 2,000, and 23% of requests fail.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"]
+        ],
+        "trafficRps": 2600
+      }
+    },
+    {
+      "heading": "How it works: the edge and the origin",
+      "paragraphs": [
+        "The place where the true copy of a file lives, your own servers or storage, is called the origin. You point a hostname such as static.example.com at the CDN, and the CDN directs each user to an edge near them.",
+        "The edge then behaves like the cache in the caching lesson. If it holds the file, it answers at once: a hit. If not, it fetches the file from the origin, returns it, and keeps a copy for the next user in that region: a miss. Each edge fills separately, so the first request from Sydney is slow even if the Frankfurt edge already has the file."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A request through a CDN. Step 2 only happens on a miss, and the edge keeps the copy it fetched.",
+        "nodes": [
+          { "id": "user", "label": "User", "column": 0, "note": "In Sydney" },
+          { "id": "edge", "label": "CDN edge", "column": 1, "note": "Sydney, 15 ms away" },
+          { "id": "origin", "label": "Origin", "column": 2, "note": "Virginia, 200 ms away" }
+        ],
+        "edges": [
+          { "from": "user", "to": "edge", "label": "1. request" },
+          { "from": "edge", "to": "origin", "label": "2. fetch on a miss" }
+        ]
+      }
+    },
+    {
+      "heading": "What it does to the numbers",
+      "paragraphs": [
+        "The share of requests answered at the edge is called the offload. It depends on how much of your traffic can be cached, and on the hit rate at the edge.",
+        "The figures use 2,600 requests a second, of which 2,574 are reads. Suppose half of those reads are for content that is the same for everyone. With a CDN in front, the edge answers 1,287 a second. The other 1,313 requests go on to your servers, and the database falls from 130% of its capacity to 66%.",
+        "Users gain as well as servers. A hit at the edge skips the long round trip to the origin."
+      ],
+      "example": {
+        "title": "Offload for a site with many images",
+        "lines": [
+          "10,000 requests a second, of which 8,000 are for images, scripts and stylesheets.",
+          "The edge hit rate on those is 95%. 8,000 × 0.95 = 7,600 answered at the edge.",
+          "The 400 misses reach the origin, along with the 2,000 requests that cannot be cached.",
+          "The origin serves 2,400 a second where it would have served 10,000."
+        ]
+      },
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same design with a CDN that answers half the reads at the edge. About 1,300 requests a second reach your servers, and nothing fails.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "cdn", "type": "cdn" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "cdn"],
+          ["cdn", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"]
+        ],
+        "trafficRps": 2600
+      }
+    },
+    {
+      "heading": "Pull versus push",
+      "paragraphs": [
+        "There are two ways for a file to reach the edge. What the previous section described is a pull CDN. With a push CDN, you upload the files yourself.",
+        "Pull is the default. Choose push when the first slow request in each region costs too much, as with a download of several gigabytes released to millions of people at the same moment."
+      ],
+      "table": {
+        "columns": ["Aspect", "Pull", "Push"],
+        "rows": [
+          ["How files arrive", "The edge fetches from the origin on the first request", "You upload each file to the CDN ahead of time"],
+          ["First request in a region", "Slow, because it is a miss", "Fast"],
+          ["Work for you", "Very little: set the cache headers", "An upload step in every release, and old files to remove"],
+          ["Fits", "Websites, many small files, unpredictable traffic", "Large files released on a schedule: video, game patches"]
+        ]
+      }
+    },
+    {
+      "heading": "Cache keys and TTLs",
+      "paragraphs": [
+        "The edge has to decide when two requests are asking for the same thing. It builds a cache key from each request, usually the hostname, the path and the query string. Requests with the same key receive the same stored response.",
+        "A wrong key fails in one of two ways. If it includes something that differs on every request, such as a tracking parameter, every request is a miss. If it leaves out something that changes the response, such as the language, users are served each other's version.",
+        "How long an edge keeps a copy is the time to live, or TTL. The origin sets it with the Cache-Control response header: max-age=86400 means one day. A long TTL gives more hits and staler content. A short TTL gives fresher content and more load on the origin."
+      ]
+    },
+    {
+      "heading": "Changing a file",
+      "paragraphs": [
+        "When a file changes, edges go on serving the old copy until its TTL runs out. You can send the CDN a purge request, also called an invalidation, which tells every edge to drop the file. A purge takes seconds to minutes to reach every edge, some providers charge for it, and it cannot reach copies already saved in users' browsers.",
+        "The cleaner approach is versioned URLs. Put a version number or a hash of the contents in the file name, such as app.3f9a1c.js. A changed file gets a new name, which is a new cache key, so nothing needs purging. These files can have a TTL of a year. The HTML page that refers to them gets a short TTL, so users pick up the new names quickly."
+      ]
+    },
+    {
+      "heading": "What belongs on a CDN",
+      "paragraphs": [
+        "The test is whether the same response can be given to many users. Files that are rarely requested gain little even when they pass that test, because an edge evicts what nobody asks for."
+      ],
+      "table": {
+        "columns": ["Content", "On a CDN", "Why"],
+        "rows": [
+          ["Images, scripts, stylesheets, fonts", "Yes", "The same for everyone, and they rarely change"],
+          ["Video segments and large downloads", "Yes", "Most of the bytes, and where distance hurts most"],
+          ["Public pages and API responses, such as a product page", "Sometimes", "Only with a short TTL, and only if a slightly old answer is acceptable"],
+          ["Personal responses, such as a feed or an account page", "No", "Different for each user. A shared copy would show one user's data to another"],
+          ["Writes", "No", "They must reach the origin"]
+        ]
+      }
+    },
+    {
+      "heading": "What it costs and what you give up",
+      "paragraphs": [
+        "A CDN charges mainly for the data it sends to users, a few cents per gigabyte at list prices. For small files that is negligible. For video it can be the largest bill in the system.",
+        "You also give up visibility and control. A request answered at the edge never reaches your servers, so your own logs and counters miss it. To count views or clicks you need the CDN's logs or a separate tracking request. And the CDN is another company's system, so its outages and configuration mistakes become yours."
+      ],
+      "example": {
+        "title": "CDN cost for a video service",
+        "lines": [
+          "5 million daily users watch 5 videos each: 25 million views a day.",
+          "An average view transfers 0.3 GB. 25 million × 0.3 GB = 7.5 million GB a day.",
+          "At $0.02 per GB, that is $150,000 a day.",
+          "A small share of videos gets most of the views, so one saving is to keep only popular videos on the CDN and serve the rest from your own servers."
+        ]
+      }
+    },
+    {
+      "heading": "How it fails",
+      "paragraphs": [
+        "If the CDN goes down, clients need a way back to the origin. The page can retry a failed file from an origin hostname, or DNS can be switched away from the CDN. That only helps if the origin can take the load. As with any cache, the origin has been sized for the traffic the CDN lets through, so a full fallback can overload it. Keep spare origin capacity, or plan to serve a reduced page.",
+        "A purge of everything has the same effect on a smaller scale: every edge misses together and the origin takes a burst. Purge narrowly, and prefer versioned URLs."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Images and video segments are the same for every user and make up most of the bytes, so I'll serve them through a pull CDN with versioned URLs and long TTLs. That keeps most requests off our servers and puts the content within about 20 milliseconds of each user. Personal responses and writes still go to the origin.",
+    "mid": "You put static files and media on a CDN, explain that an edge near the user answers from its cache and fetches from the origin on a miss, and mention TTLs.",
+    "senior": "You say what share of traffic the CDN takes and what that does to the origin. You choose pull or push for a reason, define the cache key, and handle updates with versioned URLs. You raise cost for heavy content such as video, the loss of visibility for requests answered at the edge, and what happens to the origin when the CDN is down.",
+    "mistakes": [
+      "Putting personal or private responses behind a shared cache key, so one user can be served another user's data.",
+      "Relying on purges to update files when versioned URLs would make purging unnecessary.",
+      "Forgetting that requests answered at the edge never reach your servers, so view and click counts come out low.",
+      "Sizing the origin for the traffic that gets past the CDN, with no plan for the CDN failing."
+    ]
+  },
+  "recap": [
+    "A CDN is a cache at the edge: it cuts distance for users and takes cacheable requests off the origin.",
+    "Pull fetches on the first request and is the default, and push uploads ahead of time for large scheduled releases.",
+    "The cache key decides what counts as the same request, and the TTL decides how stale a copy may be.",
+    "Use versioned URLs with long TTLs, so a changed file is a new key and nothing needs purging.",
+    "It costs money per gigabyte and hides requests from your servers, and the origin must survive without it."
+  ]
+}

@@ -1,0 +1,135 @@
+{
+  "id": "stock-exchange",
+  "title": "Design a Stock Exchange",
+  "summary": "An electronic stock exchange like NYSE or NASDAQ: it takes limit orders, matches buyers with sellers in strict sequence and publishes trades and prices in real time.",
+  "notesChapter": 28,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 43000,
+    "given": [
+      "About 100 symbols, and tens of thousands of users trading at once.",
+      "1 billion orders a day.",
+      "Trading hours are 09:30 to 16:00, which is 6.5 hours.",
+      "Peak load, at the market open, is about five times the average.",
+      "At least 99.99% availability, with round trips measured in milliseconds."
+    ],
+    "notes": [
+      "6.5 hours × 3,600 = 23,400 seconds of trading. 1 billion ÷ 23,400 ≈ 43,000 orders/s.",
+      "Peak: 5 × 43,000 = 215,000 orders/s.",
+      "99.99% of a day leaves 86,400 × 0.0001 = 8.64 seconds of downtime."
+    ]
+  },
+  "practice": {
+    "prompt": "Design an electronic stock exchange.",
+    "difficulty": "Advanced",
+    "topics": ["Matching engine", "Low latency", "Determinism"],
+    "clarify": [
+      { "ask": "What do we trade?", "answer": "Stocks only. No options or futures." },
+      { "ask": "Which order types are supported?", "answer": "Limit orders only. Clients can place an order and cancel one." },
+      { "ask": "Is there after-hours trading?", "answer": "No. Normal hours only: 09:30 to 16:00, which is 6.5 hours." },
+      { "ask": "What must the exchange do?", "answer": "Take and cancel limit orders, send clients their matched trades in real time, and show the order book in real time." },
+      { "ask": "What is the scale?", "answer": "Tens of thousands of users trading at once, about 100 symbols and 1 billion orders a day. The peak, at the market open, is about five times the average." },
+      { "ask": "Are there risk checks?", "answer": "Simple ones for compliance. For example, a user may trade at most 1 million shares of one stock in a day." },
+      { "ask": "Do we check the client's funds?", "answer": "Yes. A client needs enough funds before an order is accepted, and the funds for open orders are held until the order is finished." },
+      { "ask": "What latency and availability do we need?", "answer": "Round trips in milliseconds, watching the 99th percentile, and at least 99.99% availability." }
+    ],
+    "functional": [
+      { "text": "Place and cancel limit orders.", "keywords": ["place", "cancel", "limit order", "submit order", "new order", "buy and sell"] },
+      { "text": "Match buy orders with sell orders and send the resulting trades to clients in real time.", "keywords": ["match", "execution", "fill", "trade confirm"] },
+      { "text": "Publish the order book and other market data in real time.", "keywords": ["order book", "orderbook", "market data", "quotes", "candlestick", "price feed", "prices"] },
+      { "text": "Run risk checks, such as a daily limit on the shares one user may trade.", "keywords": ["risk", "complian", "daily limit", "trading limit"], "must": false },
+      { "text": "Check that the client has enough funds, and hold them while the order is open.", "keywords": ["fund", "wallet", "balance", "hold", "withh", "reserve"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Very low latency: round trips in milliseconds or less, with a steady 99th percentile.", "keywords": ["latency", "millisecond", "microsecond", "ms", "p99", "99th", "speed"] },
+      { "text": "At least 99.99% available, with fast recovery from failures.", "keywords": ["availab", "99.99", "uptime", "fault", "recover", "failover", "four nines"] },
+      { "text": "Fair and deterministic: orders are handled strictly in the sequence they arrive.", "keywords": ["fair", "determinis", "sequence", "in order", "fifo", "ordering"], "must": false },
+      { "text": "Secure: verified accounts, and public endpoints protected against denial-of-service attacks.", "keywords": ["secur", "kyc", "ddos", "denial", "authenticat"], "must": false },
+      { "text": "Able to grow to more symbols and more users.", "keywords": ["scal", "more symbols", "more users", "grow", "throughput"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "The exchange takes 1 billion orders a day, all within 6.5 trading hours. About how many orders per second on average?",
+        "unit": "orders/s",
+        "min": 37000,
+        "max": 49000,
+        "hint": "6.5 hours × 3,600 = 23,400 seconds. Do not divide by a full 24-hour day.",
+        "working": "6.5 × 3,600 = 23,400 seconds. 1,000,000,000 ÷ 23,400 ≈ 43,000 orders per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "The average is about 43,000 orders a second, and the peak at the market open is five times that. How many orders per second at peak?",
+        "unit": "orders/s",
+        "min": 185000,
+        "max": 245000,
+        "hint": "Multiply the average by five.",
+        "working": "5 × 43,000 = 215,000 orders per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "The exchange must be 99.99% available. About how many seconds of downtime does that allow in a day of 86,400 seconds?",
+        "unit": "seconds",
+        "min": 7.5,
+        "max": 10,
+        "hint": "The allowance is 0.01% of the day, which is one ten-thousandth.",
+        "working": "86,400 × 0.0001 = 8.64 seconds a day. Nobody can react that fast, so detecting a failure and switching to a standby must be automatic."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/order places a limit order with symbol, side, price and quantity, and returns an order ID and status. An open order is cancelled by its ID.", "keywords": ["post", "place order", "place an order", "create order", "new order", "quantity", "cancel"] },
+      { "text": "GET market data: the order book for a symbol to a chosen depth, and candlestick prices for a time window.", "keywords": ["order book", "orderbook", "market data", "marketdata", "candle", "depth", "l2"] },
+      { "text": "GET executions for a symbol or an order ID within a time range.", "keywords": ["execution", "fills", "trades"], "must": false },
+      { "text": "Brokers use the REST API or the FIX protocol, and institutions get a faster proprietary protocol.", "keywords": ["fix", "protocol", "binary", "rest", "proprietary"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A client gateway that authenticates, validates and rate limits the orders coming from brokers.", "keywords": ["gateway", "authenticat", "rate limit", "broker"], "must": false, "why": "It is the only way in, and it must stay light because it is on the critical path." },
+        { "text": "An order manager that runs risk checks, checks funds in the wallet and tracks each order's state.", "keywords": ["order manager", "order management", "risk", "wallet", "funds", "oms"], "why": "Bad or unfunded orders are stopped before they reach matching." },
+        { "text": "A sequencer that stamps every incoming order and every outgoing execution with a sequence number.", "keywords": ["sequenc", "ordering", "stamp", "total order"], "why": "One agreed sequence makes matching deterministic, fair and replayable." },
+        { "text": "A matching engine that keeps an order book per symbol and pairs buy orders with sell orders.", "keywords": ["matching engine", "match", "cross engine"], "why": "This is the core of the exchange, and each match produces two executions, one for each side." },
+        { "text": "A market data publisher that rebuilds order books and candlestick charts from the execution stream and serves them to subscribers.", "keywords": ["market data", "publisher", "candlestick", "candle", "price feed", "data service"], "why": "Traders need prices in real time, but publishing them must not slow down matching." },
+        { "text": "A reporter that writes orders and executions to a database, off the critical path.", "keywords": ["report", "database", "history", "audit", "persist", "settlement"], "must": false, "why": "Trading history, tax and compliance records need accuracy, not speed." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "How does the matching engine organise the order book so that placing, matching and cancelling an order are all fast?",
+        "points": [
+          { "text": "A buy book and a sell book, each a map from price to a price level, with the best bid and best ask kept to hand.", "keywords": ["price level", "by price", "best bid", "best ask", "tree", "heap", "sorted", "price-time"] },
+          { "text": "Orders at the same price wait in a first-in, first-out queue, so the earlier order is matched first.", "keywords": ["fifo", "first-in", "first in", "queue", "time priority", "earlier", "arrival"] },
+          { "text": "A doubly linked list plus a map from order ID to order makes adding at the tail, matching at the head and cancelling anywhere all constant time.", "keywords": ["linked list", "doubly", "o(1)", "constant time", "hash map", "hashmap", "order id"] },
+          { "text": "A large incoming order can consume several resting orders and leave a partly filled remainder in the book.", "keywords": ["partial", "partly", "remain", "several"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The first design gives a round trip of tens of milliseconds. The target is tens of microseconds. Where does the time go, and how do you remove it?",
+        "points": [
+          { "text": "Put the gateway, order manager, sequencer and matching engine on one server, so no order crosses the network between them.", "keywords": ["one server", "single server", "same server", "same machine", "one machine", "single machine", "no network", "network hop"] },
+          { "text": "Components pass events through a memory-mapped file in shared memory (mmap), with no disk access.", "keywords": ["mmap", "memory-mapped", "memory mapped", "shared memory", "in-memory", "in memory", "no disk"] },
+          { "text": "Each component runs a single-threaded loop pinned to one CPU core, so there are no context switches and no locks.", "keywords": ["single-thread", "single thread", "pin", "cpu", "context switch", "lock-free", "no lock", "application loop"] },
+          { "text": "Everything that can wait, even logging, is taken off the critical path.", "keywords": ["critical path", "logging", "async", "fewer tasks", "non-essential"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The primary matching engine dies during trading hours. What happens?",
+        "points": [
+          { "text": "A hot standby has been consuming the same sequenced events without publishing results, so its order books are already identical.", "keywords": ["standby", "stand-by", "backup", "replica", "hot", "warm", "secondary"] },
+          { "text": "Missed heartbeats trigger an automatic failover, with a leader election (for example Raft) to choose the new primary.", "keywords": ["heartbeat", "failover", "fail over", "elect", "raft", "automatic", "promot"] },
+          { "text": "Because matching is deterministic, any instance can rebuild its state by replaying the sequenced events from the event store.", "keywords": ["replay", "determinis", "event store", "event sourc", "rebuil", "recover"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The public market data endpoints are flooded with requests. What happens to trading?",
+        "points": [
+          { "text": "Public services are isolated from the private trading path, so matching carries on unaffected.", "keywords": ["isolat", "separate", "private", "critical path", "unaffected", "bulkhead"] },
+          { "text": "Rate limiting, with allowlists and blocklists, turns the abusive traffic away at the edge.", "keywords": ["rate limit", "rate-limit", "throttl", "allowlist", "blocklist", "block", "firewall", "ddos"] },
+          { "text": "Data that changes rarely is served from a cache, and URLs are kept simple so that responses can be cached.", "keywords": ["cach", "cdn", "static"], "must": false }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,195 @@
+{
+  "id": "stream-processing",
+  "track": "patterns",
+  "group": "Working asynchronously",
+  "order": 20,
+  "title": "Stream processing and windows",
+  "summary": "Compute running answers over an endless flow of events, by cutting it into time windows and deciding what to do about events that arrive late or twice.",
+  "minutes": 16,
+  "notesChapters": [21, 20],
+  "usedIn": ["ad-click-aggregation", "metrics-monitoring", "distributed-message-queue"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "An ad platform records a billion clicks a day, about 11,600 a second, and bills advertisers for each one. Advertisers want to see clicks per ad, per minute, within a few minutes of them happening.",
+        "The older way to answer is a batch job: a program that runs on a schedule over a finished, finite set of data, such as yesterday's clicks. Batch is easy to reason about and easy to rerun, but the answer is hours old by the time it exists.",
+        "Stream processing computes the same answers continuously. Events are handled as they arrive, the input never ends, and results are seconds to minutes old. The price is that the system must decide what to do about data that is late, duplicated or lost in a crash."
+      ],
+      "table": {
+        "columns": ["Aspect", "Batch", "Stream"],
+        "rows": [
+          ["Input", "A finite set, complete before the job starts", "Unbounded and still arriving"],
+          ["Results are", "Hours old", "Seconds to minutes old"],
+          ["Example tools", "Spark, MapReduce", "Flink, Kafka Streams"]
+        ]
+      }
+    },
+    {
+      "heading": "The parts: events, a log and operators",
+      "paragraphs": [
+        "An event is a small, unchangeable record of something that happened: ad 42 was clicked by user 7 at 12:00:05. Each one carries the time it happened and a unique id.",
+        "Events are written to a log, an append-only file that keeps them in arrival order. Kafka is the usual example. The log is split into partitions so many servers can share it, and an event's position in its partition is its offset. Each reader tracks the offset it has reached. The log keeps events for days, so a reader can go back and read them again.",
+        "The processing is a chain of operators, each a small step run on many workers. Some are stateless and handle one event at a time, such as dropping malformed clicks. Others are stateful: a counting operator keeps a running total per ad in memory. Events are routed by key, here the ad id, so every click for one ad reaches the same worker. Results go to a sink, usually a database that dashboards query."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A streaming pipeline. The log separates the servers that produce clicks from the operators that count them, and a copy of every raw event is kept.",
+        "nodes": [
+          { "id": "servers", "label": "Click servers", "column": 0, "note": "about 11,600 events/s" },
+          { "id": "log", "label": "Kafka log", "column": 1, "note": "raw clicks, by offset" },
+          { "id": "filter", "label": "Filter and parse", "column": 2, "note": "stateless" },
+          { "id": "raw", "label": "Raw event store", "column": 2, "note": "cheap storage, kept" },
+          { "id": "count", "label": "Count per ad, per min", "column": 3, "note": "stateful, keyed by ad id" },
+          { "id": "db", "label": "Results database", "column": 4, "note": "read by dashboards" }
+        ],
+        "edges": [
+          { "from": "servers", "to": "log", "label": "append" },
+          { "from": "log", "to": "filter", "label": "read in order" },
+          { "from": "log", "to": "raw", "label": "archive" },
+          { "from": "filter", "to": "count", "label": "route by ad id" },
+          { "from": "count", "to": "db", "label": "one row per minute" }
+        ]
+      }
+    },
+    {
+      "heading": "Two clocks: event time and processing time",
+      "paragraphs": [
+        "Every event has two timestamps. Event time is when the click happened, stamped at the source. Processing time is when an operator gets round to handling it. Usually they are a second apart. When a phone is offline, a network link is slow or the pipeline has a backlog, they can be minutes or hours apart.",
+        "Counting by processing time is easy, because the operator only has to read its own clock. It is also wrong whenever there is a delay: clicks from 12:00 are billed to 12:05, and rerunning the job tomorrow gives different numbers again.",
+        "Counting by event time gives the right answer, and the same answer on every rerun. It costs two things. Events now arrive out of order and late, and the pipeline must cope. And the clock on a user's device can be wrong or forged, so stamp events on your own servers when you can."
+      ]
+    },
+    {
+      "heading": "Windows: cutting an endless stream into pieces",
+      "paragraphs": [
+        "A stream never ends, so a total over all of it is never final. Aggregations are computed over a window: a bounded stretch of time. Three shapes cover most needs."
+      ],
+      "table": {
+        "columns": ["Window", "How it works", "Example"],
+        "rows": [
+          ["Tumbling", "Fixed length, no overlap. Each event falls in exactly one.", "Clicks per ad for each minute"],
+          ["Sliding, or hopping", "Fixed length, moving forward in smaller steps. Windows overlap, so each event is counted in several.", "Top 100 ads over the last 5 minutes, updated every minute"],
+          ["Session", "Opens with activity and closes after a gap with none. Length varies.", "One user's visit, ended by 30 minutes of silence"]
+        ]
+      }
+    },
+    {
+      "heading": "Worked example: clicks per minute",
+      "paragraphs": [
+        "Five clicks on ad 42 are counted in tumbling windows of one minute. Each click is placed by its event time, whatever order it arrives in."
+      ],
+      "example": {
+        "title": "Counting clicks per minute for ad 42, by event time",
+        "lines": [
+          "Click at 12:00:05, arrives 12:00:06. Window 12:00 holds 1.",
+          "Click at 12:00:40, arrives 12:00:41. Window 12:00 holds 2.",
+          "Click at 12:01:10, arrives 12:01:11. Window 12:01 holds 1.",
+          "Click at 12:00:58, arrives 12:01:15, which is 17 seconds late. It still belongs to window 12:00, which now holds 3.",
+          "Click at 12:01:30, arrives 12:01:31. Window 12:01 holds 2.",
+          "Final counts: 3 for 12:00 and 2 for 12:01. Counting by arrival time would have given 2 and 3."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "The five clicks sorted into one-minute tumbling windows by the time they happened. The click at 12:00:58 arrived after the one at 12:01:10 and still lands in the first window.",
+        "nodes": [
+          { "id": "e1", "label": "Click at 12:00:05", "column": 0, "note": "arrives 12:00:06" },
+          { "id": "e2", "label": "Click at 12:00:40", "column": 0, "note": "arrives 12:00:41" },
+          { "id": "e4", "label": "Click at 12:00:58", "column": 0, "note": "arrives 12:01:15, late" },
+          { "id": "e3", "label": "Click at 12:01:10", "column": 0, "note": "arrives 12:01:11" },
+          { "id": "e5", "label": "Click at 12:01:30", "column": 0, "note": "arrives 12:01:31" },
+          { "id": "w0", "label": "Window 12:00 to 12:01", "column": 1, "note": "count 3" },
+          { "id": "w1", "label": "Window 12:01 to 12:02", "column": 1, "note": "count 2" }
+        ],
+        "edges": [
+          { "from": "e1", "to": "w0" },
+          { "from": "e2", "to": "w0" },
+          { "from": "e4", "to": "w0", "label": "17 s late" },
+          { "from": "e3", "to": "w1" },
+          { "from": "e5", "to": "w1" }
+        ]
+      }
+    },
+    {
+      "heading": "Late events and watermarks",
+      "paragraphs": [
+        "The example leaves one thing open: when window 12:00 can be closed and its count published. Close it when the wall clock reads 12:01:00 and the late click is missed.",
+        "A watermark is the operator's running estimate of how far event time has progressed: a claim that everything up to time T has probably arrived. A common rule is the latest event time seen, minus an allowed delay. A window closes when the watermark reaches its end.",
+        "With a 30-second allowed delay, the click at 12:01:10 puts the watermark at 12:00:40, so window 12:00 is still open when the late click turns up. The click at 12:01:30 moves the watermark to 12:01:00, and the window closes with the correct count of 3.",
+        "The allowed delay is a trade. A longer one catches more late events and makes every result later by that much. No value catches everything, so decide what happens to an event that arrives after its window has closed."
+      ],
+      "points": [
+        "Drop it and count how many are dropped: simplest, and slightly under-counts.",
+        "Reopen the window and publish a corrected count: accurate, but the sink must accept updates.",
+        "Leave it to reconciliation: a nightly batch job that recomputes from the raw events and repairs any difference."
+      ]
+    },
+    {
+      "heading": "Surviving a crash: checkpoints and exactly-once",
+      "paragraphs": [
+        "A counting operator holds its open windows in memory. If the worker dies, those counts are gone. A checkpoint prevents that: every so often the engine saves each operator's state to durable storage, together with the log offset that state corresponds to.",
+        "On restart, a replacement worker loads the last checkpoint and resumes reading the log from the saved offset. Events after the checkpoint are processed a second time, but against the restored state, so each is counted once.",
+        "The checkpoint interval is another trade. At 10,000 events a second with a checkpoint every 60 seconds, a crash means re-reading up to 600,000 events. A worker that reads 50,000 a second while 10,000 new ones keep arriving gains 40,000 a second, and has caught up in 15 seconds.",
+        "State is the easy half. Output written after the checkpoint and before the crash is written again. The default guarantee is at-least-once delivery: nothing is lost, but a retry can count an event twice. Exactly-once results need one of two things at the sink."
+      ],
+      "points": [
+        "An idempotent write, meaning one that is safe to repeat: store the count under the key (ad, minute), so a repeat overwrites the same row with the same value.",
+        "An atomic commit: the output and the new offset are committed in one transaction, so both happen or neither does.",
+        "Separately, remove duplicates sent by clients by remembering recent event ids."
+      ]
+    },
+    {
+      "heading": "Recomputing when the logic was wrong",
+      "paragraphs": [
+        "Aggregated counts are derived data. If the counting code had a bug, the counts are wrong and cannot be repaired from themselves. So keep the raw events: a few days in the log, and all of them in cheap storage such as S3. A billion events at 100 bytes each is 100 GB a day, about 3 TB a month.",
+        "To repair, fix the code, run the same job over the raw events for the affected period on separate workers so live traffic is not slowed, and overwrite the old results. This is safe because results are keyed by ad and minute and the job counts by event time. A job that counted by processing time could not be rerun.",
+        "Using one streaming engine for both live data and replays is called the kappa architecture. The alternative, lambda, keeps a separate batch system for recomputation, which means two codebases that must agree."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Recomputation. The replay job reads old raw events and overwrites the wrong rows while the live job carries on.",
+        "nodes": [
+          { "id": "log", "label": "Kafka log", "column": 0, "note": "last few days" },
+          { "id": "raw", "label": "Raw event store", "column": 0, "note": "everything, cheap storage" },
+          { "id": "live", "label": "Live job", "column": 1, "note": "current code" },
+          { "id": "replay", "label": "Replay job", "column": 1, "note": "fixed code, own workers" },
+          { "id": "db", "label": "Results database", "column": 2, "note": "keyed by ad and minute" }
+        ],
+        "edges": [
+          { "from": "log", "to": "live", "label": "new events" },
+          { "from": "raw", "to": "replay", "label": "affected period" },
+          { "from": "live", "to": "db", "label": "write" },
+          { "from": "replay", "to": "db", "label": "overwrite" },
+          { "from": "log", "to": "raw" }
+        ]
+      }
+    },
+    {
+      "heading": "What it costs, and when batch is enough",
+      "paragraphs": [
+        "A streaming pipeline never stops, holds state, and has to be upgraded while running. Checkpoints, watermarks and delivery guarantees all need tuning and monitoring. The first number to watch is lag: how far behind the end of the log the operators are.",
+        "Uneven keys hurt. If one ad gets a tenth of all clicks, the worker that owns it is overloaded while others idle. The usual fix is to count in two stages: partial counts for the hot key on several workers, then a sum of those.",
+        "If results an hour or a day old are acceptable, a batch job is simpler, cheaper and easier to rerun. If volume is small, a query over an indexed table does the job with no pipeline at all."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Clicks go into Kafka, and a stream job counts them per ad in one-minute tumbling windows by event time, with a watermark that waits about 30 seconds for late events. I'll write each count keyed by ad and minute, so a retry after a crash overwrites the row and doesn't double count. I'll also keep the raw events, so a nightly job can reconcile the totals and I can recompute if the logic turns out to be wrong.",
+    "mid": "You put a log between the producers and the aggregation, describe operators that count per key, name a tumbling window, and know that at-least-once delivery can double count.",
+    "senior": "You separate event time from processing time and choose one with a reason. You explain a watermark as a trade between completeness and delay, and say what happens to events that miss their window. You explain how state survives a crash and how the sink avoids double counting, and you keep raw data for reconciliation and replay. You mention hot keys and lag without being asked.",
+    "mistakes": [
+      "Counting by the time the server processed the event, without noticing that delays and replays then change the answer.",
+      "Claiming exactly-once without saying how the sink write is made idempotent or atomic with the offset.",
+      "Throwing away raw events once they are aggregated, which leaves no way to fix a bug or audit a bill.",
+      "Reaching for a streaming engine when the requirement is a daily report."
+    ]
+  },
+  "recap": [
+    "Batch processes a finished data set on a schedule; streaming processes an endless one as it arrives.",
+    "Aggregate by event time, in windows: tumbling, sliding or session.",
+    "A watermark decides when a window is complete, trading late events caught against delay.",
+    "Checkpoints save state together with the log offset, and idempotent or transactional sinks stop retries double counting.",
+    "Keep the raw events so results can be reconciled and recomputed."
+  ]
+}

@@ -1,0 +1,176 @@
+{
+  "id": "sharding",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 9,
+  "title": "Sharding and partitioning",
+  "summary": "Split one database into several, each holding a different slice of the rows, when writes or data size outgrow a single machine.",
+  "minutes": 15,
+  "notesChapters": [1, 8],
+  "usedIn": ["chat-system", "digital-wallet", "hotel-reservation", "gaming-leaderboard"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Caches and read replicas take reads off a database. Neither helps with writes, and neither helps when the data is too big for one machine, because every replica still applies every write and stores every row.",
+        "Take a chat app where 50 million people each send 40 messages a day. That is 2 billion messages a day, or about 23,000 writes a second. A database server in the simulator handles 2,000 requests a second. At 100 bytes a message the table also grows by 200 GB a day, which is 73 TB a year. No single machine keeps up with either number.",
+        "Sharding splits one logical database into several smaller ones, called shards. Each shard runs on its own server and holds a different slice of the rows. Partitioning is the general word for splitting data up. Sharding means the partitions live on different machines."
+      ]
+    },
+    {
+      "heading": "How it works",
+      "paragraphs": [
+        "Every shard has the same tables and columns. What differs is which rows it holds. One column, the shard key, decides: the system works out a shard number from the key's value and sends the row there.",
+        "Something has to know that mapping. It can be a library inside the app server, a routing proxy in front of the databases, or the database itself in systems such as Cassandra, DynamoDB, MongoDB and Vitess. A query that includes the shard key goes to exactly one shard.",
+        "Each shard is still replicated, with its own leader and followers, so losing one machine does not lose a slice of the data."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Messages sharded by conversation. A query for conversation 8841 carries the shard key, so the router sends it to shard 1 alone. The other shards never see it.",
+        "nodes": [
+          { "id": "app", "label": "App server", "column": 0 },
+          { "id": "router", "label": "Router", "column": 1, "note": "Knows key to shard" },
+          { "id": "s0", "label": "Shard 0", "column": 2, "note": "Leader and followers" },
+          { "id": "s1", "label": "Shard 1", "column": 2, "note": "Leader and followers" },
+          { "id": "s2", "label": "Shard 2", "column": 2, "note": "Leader and followers" },
+          { "id": "s3", "label": "Shard 3", "column": 2, "note": "Leader and followers" }
+        ],
+        "edges": [
+          { "from": "app", "to": "router", "label": "conversation 8841" },
+          { "from": "router", "to": "s1", "label": "one shard only" }
+        ]
+      }
+    },
+    {
+      "heading": "What it does to the numbers",
+      "paragraphs": [
+        "Shards divide both the writes and the data. Work out how many machines each needs, at a load that leaves headroom, and take the larger answer. Then multiply by the replicas each shard has."
+      ],
+      "example": {
+        "title": "Sizing shards for the chat app",
+        "lines": [
+          "Writes: 23,000 a second. One shard handles 2,000, and the target is 65%, so 1,300 each.",
+          "23,000 ÷ 1,300 = 17.7, so 18 shards.",
+          "Storage: 73 TB a year across 18 shards is about 4 TB a year on each.",
+          "If a shard should stay under 8 TB, 18 shards last two years. After that, add shards or move old messages to cheaper storage.",
+          "With a leader and two followers per shard, 18 shards is 54 database servers."
+        ]
+      }
+    },
+    {
+      "heading": "Range versus hash",
+      "paragraphs": [
+        "There are two main ways to turn a key into a shard. Range placement gives each shard a continuous span of keys in sorted order. Hash placement runs the key through a hash function, a calculation that turns any value into a large, evenly scattered number, and uses that number to pick the shard.",
+        "A third way is a directory: a lookup table that records which shard each key lives on. It allows any placement, including moving one busy customer to a shard of their own. The price is an extra lookup on every query, and a table that must never be wrong or unavailable.",
+        "Use hash on an ID by default. Choose range when the main query is a scan in key order."
+      ],
+      "table": {
+        "columns": ["Aspect", "Range", "Hash"],
+        "rows": [
+          ["How rows are placed", "By sorted key ranges: A to F on shard 0, G to M on shard 1", "By the hash of the key, so neighbouring keys scatter"],
+          ["Good at", "Scans: everything between two keys is on one or two shards", "An even spread of data and load"],
+          ["Weak at", "Skew. A key that only grows, such as a timestamp, sends every new write to the last shard", "Scans in key order, which must ask every shard"]
+        ]
+      }
+    },
+    {
+      "heading": "Choosing the shard key",
+      "paragraphs": [
+        "The shard key is the decision that matters most. It is expensive to change, because changing it means moving every row. A good key has three properties.",
+        "The example works through the choice for the chat app. It starts from the query that runs most often, because the key exists to serve that query."
+      ],
+      "points": [
+        "It appears in the queries you run most, so they go to one shard.",
+        "It has many distinct values, with load spread evenly over them.",
+        "It never changes for a given row."
+      ],
+      "example": {
+        "title": "Choosing a shard key for chat messages",
+        "lines": [
+          "The main query: load the latest messages in one conversation.",
+          "Message ID: spreads evenly, but a conversation's messages scatter, so the main query asks every shard.",
+          "Sender's user ID: a conversation is split between its participants, so the main query asks one shard for each of them.",
+          "Timestamp, placed by range: one shard to read, but every new write lands on the newest shard.",
+          "Conversation ID: one shard to read, and writes spread over millions of conversations.",
+          "Choose conversation ID. It has two costs. A query by user, such as everything one person has sent, asks every shard. And a very busy conversation is a hot key."
+        ]
+      }
+    },
+    {
+      "heading": "Hot spots and celebrity keys",
+      "paragraphs": [
+        "Hashing spreads keys evenly. It cannot spread one key. All rows with the same key value live on the same shard, so one enormous key makes one overloaded shard. On a social network sharded by user, an account with 100 million followers is the standard example, which is why this is called the celebrity problem. Seventeen idle shards do not help the one that is overloaded.",
+        "There are three usual remedies. Whichever you use, watch the load on each shard and not the average, because skew hides in averages."
+      ],
+      "points": [
+        "Give known heavy keys a shard of their own, using a directory.",
+        "Add a second part to the key, such as the month, so one conversation becomes many smaller keys. Reads that span months then touch several shards.",
+        "Put a cache in front of reads for the hot key."
+      ]
+    },
+    {
+      "heading": "What sharding takes away",
+      "paragraphs": [
+        "Inside one database, any query can reach any row. After sharding, that is true only within a shard."
+      ],
+      "points": [
+        "A query without the shard key goes to every shard and the answers are merged, which is called scatter-gather. The slowest shard sets the response time.",
+        "Joins across shards are done in application code. The usual way out is to denormalise: store a copy of the fields you need, such as the sender's name, in each row.",
+        "A transaction that spans shards needs a protocol such as two-phase commit, which is slow and stalls when a participant fails. Design so that rows changed together share a shard.",
+        "Auto-increment IDs and uniqueness checks stop being global, so IDs must come from a separate generator."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Scatter-gather. A query for every message from one user has no conversation ID, so it goes to all four shards. Three answer in about 12 ms, one takes 240 ms, and the user waits 240 ms.",
+        "nodes": [
+          { "id": "app", "label": "App server", "column": 0 },
+          { "id": "router", "label": "Router", "column": 1, "note": "Merges four answers" },
+          { "id": "s0", "label": "Shard 0", "column": 2, "note": "Answers in 12 ms" },
+          { "id": "s1", "label": "Shard 1", "column": 2, "note": "Answers in 11 ms" },
+          { "id": "s2", "label": "Shard 2", "column": 2, "note": "Answers in 240 ms" },
+          { "id": "s3", "label": "Shard 3", "column": 2, "note": "Answers in 13 ms" }
+        ],
+        "edges": [
+          { "from": "app", "to": "router", "label": "all by user 77" },
+          { "from": "router", "to": "s0" },
+          { "from": "router", "to": "s1" },
+          { "from": "router", "to": "s2" },
+          { "from": "router", "to": "s3" }
+        ]
+      }
+    },
+    {
+      "heading": "Resharding",
+      "paragraphs": [
+        "Sooner or later the shards fill up and you need more of them. If the shard is chosen by dividing the hash by the number of shards and taking the remainder, changing the number changes the answer for most keys. Going from 4 shards to 5 moves about 80% of all rows. Moving that much data while serving traffic is slow and risky.",
+        "Two techniques limit the damage. Consistent hashing, the next lesson, moves only about one key in five in the same case. The other is to create many small logical shards from the start, say 1,024, spread over a few servers. Growing then means moving whole logical shards to a new server, and no key ever changes its logical shard.",
+        "Either way the move is a project: copy the data, keep both copies in step, verify, then switch."
+      ]
+    },
+    {
+      "heading": "Why you delay it",
+      "paragraphs": [
+        "Sharding is very hard to undo, and the losses in the last two sections are permanent. Use up the cheaper options first: fix slow queries and indexes, buy a bigger machine, add a cache and read replicas, move old data to an archive, and give an unrelated table its own database.",
+        "Check the numbers before proposing it. The URL shortener in the caching lesson takes 39 writes a second. At 500 bytes a link that adds about 600 GB a year. One leader with followers handles that for years, and sharding it would be cost with no benefit."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "At 23,000 writes a second and 73 TB a year, one database can't hold this, so I'll shard the messages table. I'll hash on conversation ID, because loading a conversation is the main query and it will then touch a single shard. The cost is that queries by user go to every shard, and I'd watch for very large conversations becoming hot keys.",
+    "mid": "You recognise when writes or data size call for sharding, pick a sensible shard key, and explain that a hash of the key decides which shard holds a row.",
+    "senior": "You show with numbers that sharding is needed and that cheaper options are used up. You choose the key from the query pattern and say which queries become scatter-gather. You deal with hot keys, cross-shard joins and transactions, and ID generation, and you have a plan for adding shards that does not move most of the data.",
+    "mistakes": [
+      "Sharding a database whose writes and size fit comfortably on one machine.",
+      "Choosing a key that spreads data evenly but is missing from the main query, so every read goes to every shard.",
+      "Sharding by timestamp or an increasing ID with range placement, which sends all new writes to one shard.",
+      "Assuming hashing removes hot spots, when a single very busy key still lands on a single shard."
+    ]
+  },
+  "recap": [
+    "Sharding is for writes and data size, the two things caches and replicas cannot help with.",
+    "The shard key decides everything: it should be in the main query, spread load evenly, and never change.",
+    "Hash placement spreads load evenly and loses ordered scans, and range placement keeps scans and risks hot shards.",
+    "Queries without the key, joins and transactions across shards all become slow or complicated.",
+    "Delay sharding until the numbers demand it, and plan from the start how shards will be added."
+  ]
+}

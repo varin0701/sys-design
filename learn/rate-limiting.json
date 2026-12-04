@@ -1,0 +1,168 @@
+{
+  "id": "rate-limiting",
+  "track": "patterns",
+  "group": "Serving traffic",
+  "order": 4,
+  "title": "Rate limiting",
+  "summary": "Cap how many requests each client may make in a period, so one client cannot use up capacity that everyone shares.",
+  "minutes": 13,
+  "notesChapters": [4],
+  "usedIn": ["rate-limiter", "notification-system", "web-crawler", "distributed-email"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "A service has a fixed amount of capacity, and every client shares it. Nothing stops one client from taking far more than its share: a script stuck in a retry loop, a scraper copying the whole site, or an attacker guessing passwords. The other clients pay for it with slow responses and errors.",
+        "A rate limiter caps how many requests one client may make in a period of time, for example 100 API calls a minute per key, or 5 login attempts a minute per account. Requests over the cap are refused straight away, before they reach any expensive work."
+      ],
+      "points": [
+        "Protection: one misbehaving client cannot exhaust servers that everyone depends on.",
+        "Cost: fewer wasted calls to things billed per request, such as an SMS provider.",
+        "Fairness and security: every client gets its share, and password guessing becomes too slow to be useful."
+      ]
+    },
+    {
+      "heading": "Where the limiter sits",
+      "paragraphs": [
+        "A limit enforced in the client is worthless as protection, because whoever controls the client can remove it. The limiter has to run on the server side.",
+        "It can live in the application code, but its usual home is an API gateway: a service in front of the app servers that handles work common to every request, such as authentication and rate limiting. Refused requests then cost almost nothing, because they never reach an app server.",
+        "The limiter needs something to count by. A user ID or API key is best for signed-in traffic. An IP address is the fallback for anonymous traffic, though many people can share one address behind an office or mobile network. Rules usually differ by endpoint: search may allow 100 a minute, password reset 3 an hour."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The limiter runs in the gateway and keeps its counters in Redis. A request over the limit is answered with a 429 by the gateway and never reaches an app server.",
+        "nodes": [
+          { "id": "client", "label": "Client", "column": 0 },
+          { "id": "gateway", "label": "API gateway", "column": 1, "note": "Runs the rate limiter" },
+          { "id": "redis", "label": "Redis", "column": 1, "note": "One counter per client" },
+          { "id": "app", "label": "App servers", "column": 2, "note": "See allowed requests only" }
+        ],
+        "edges": [
+          { "from": "client", "to": "gateway", "label": "1. request" },
+          { "from": "gateway", "to": "redis", "label": "2. check counter" },
+          { "from": "gateway", "to": "app", "label": "3. if under limit" }
+        ]
+      }
+    },
+    {
+      "heading": "Token bucket, the usual default",
+      "paragraphs": [
+        "Picture a bucket of tokens for each client. Tokens are added at a steady rate until the bucket is full. Every request takes one token. If the bucket is empty, the request is refused.",
+        "Two numbers define the behaviour. The refill rate sets the average the client may sustain. The bucket size sets how large a burst is tolerated. With a bucket of 10 and a refill of 2 a second, a client that has been idle can send 10 requests at once, and 2 a second after that.",
+        "That tolerance for short bursts is why token bucket is the common choice: real clients are bursty, and a page that fires 8 calls as it loads is not abuse. It is also cheap. The limiter stores two values per client, the token count and the time of the last refill, and works out the refill when the next request arrives. Amazon and Stripe both use it for their APIs."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A token bucket with room for 10 tokens, refilled at 2 a second. A request passes only if it can take a token.",
+        "nodes": [
+          { "id": "refill", "label": "Refill", "column": 0, "note": "2 tokens every second" },
+          { "id": "request", "label": "Request arrives", "column": 0, "note": "Needs 1 token" },
+          { "id": "bucket", "label": "Bucket", "column": 1, "note": "Holds at most 10 tokens" },
+          { "id": "pass", "label": "Forward to server", "column": 2, "note": "One token taken" },
+          { "id": "reject", "label": "Refuse with 429", "column": 2, "note": "Bucket was empty" }
+        ],
+        "edges": [
+          { "from": "refill", "to": "bucket", "label": "adds tokens" },
+          { "from": "request", "to": "bucket", "label": "asks for a token" },
+          { "from": "bucket", "to": "pass", "label": "token available" },
+          { "from": "bucket", "to": "reject", "label": "no tokens" }
+        ]
+      }
+    },
+    {
+      "heading": "The other four algorithms",
+      "paragraphs": [
+        "Leaky bucket puts requests into a fixed-size queue and processes them at a constant rate. When the queue is full, new requests are dropped. The output is perfectly smooth, which suits a downstream system that needs a steady feed. The cost is that a burst fills the queue with old requests, and newer ones wait behind them.",
+        "Fixed window counter splits time into windows, such as each clock minute, and keeps one counter per client per window. Sliding window log stores the timestamp of every request and counts how many fall within the last minute. Sliding window counter keeps the counters for the current and previous windows and blends them into an estimate of the last minute."
+      ],
+      "table": {
+        "columns": ["Algorithm", "Stored per client", "Strength", "Weakness"],
+        "rows": [
+          ["Token bucket", "Token count and last refill time", "Allows short bursts, cheap", "Two parameters to tune"],
+          ["Leaky bucket", "A queue of waiting requests", "Steady output rate", "Bursts wait or are dropped"],
+          ["Fixed window counter", "One counter", "Simplest to build", "Twice the limit can pass across a boundary"],
+          ["Sliding window log", "A timestamp per request", "Exact", "Memory grows with the limit"],
+          ["Sliding window counter", "Two counters", "Close to exact, cheap", "An estimate, not a count"]
+        ]
+      }
+    },
+    {
+      "heading": "The window boundary burst, worked through",
+      "paragraphs": [
+        "Fixed windows have a flaw that interviewers like to ask about. The counter resets at the boundary, so a client can spend a full allowance at the end of one window and another at the start of the next.",
+        "The sliding window counter closes most of that gap, as the last three lines of the example show. Its estimate assumes the previous window's requests were spread evenly. In the example they were bunched at the end, so the estimate is still generous. In return it needs only two counters, where the exact log needs a timestamp for every request."
+      ],
+      "example": {
+        "title": "A limit of 100 a minute, with windows that start on the minute",
+        "lines": [
+          "12:00:30 to 12:00:59: the client sends 100 requests. The 12:00 counter reaches 100. All are allowed.",
+          "12:01:00 to 12:01:29: it sends 100 more. The 12:01 counter started at zero, so all are allowed.",
+          "The 60 seconds from 12:00:30 to 12:01:30 carried 200 requests, twice the limit.",
+          "Sliding window counter at 12:01:15: the last 60 seconds cover 45 seconds of the 12:00 window, which is 75% of it.",
+          "Estimate = the 12:01 count + 75% of the 12:00 count = the 12:01 count + 75.",
+          "So at most 25 requests can have passed by 12:01:15, where the fixed window would have let through up to 100."
+        ]
+      }
+    },
+    {
+      "heading": "Counting across many servers",
+      "paragraphs": [
+        "A real system runs several limiter instances behind a load balancer. If each kept its own counters in memory, a client whose requests were spread across four instances would get four times the limit. So the counters live in one shared store, usually Redis, which is in memory, answers in about a millisecond, and can expire a counter on its own when its window ends.",
+        "Sharing brings a race condition, a bug that depends on timing. Two instances read the counter at the same moment and both see 99. Both decide their request is allowed, and both write 100. Two requests passed and one was counted.",
+        "The fix is to make the check and the update a single step that nothing can interrupt, called an atomic operation. The Redis command INCR adds one and returns the new value atomically. Logic that touches more than one value, such as token bucket, is sent as a Lua script, which Redis runs from start to finish without interleaving anything else. Locks also work, but they slow every request."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The race. Both limiters read 99 before either writes, so both allow their request and the counter ends at 100. It should be 101, with the second request refused.",
+        "nodes": [
+          { "id": "one", "label": "Limiter 1", "column": 0, "note": "Reads 99, writes 100" },
+          { "id": "two", "label": "Limiter 2", "column": 0, "note": "Reads 99, writes 100" },
+          { "id": "redis", "label": "Redis counter", "column": 1, "note": "Limit 100, currently 99" }
+        ],
+        "edges": [
+          { "from": "one", "to": "redis", "label": "read, then write" },
+          { "from": "two", "to": "redis", "label": "read, then write" }
+        ]
+      }
+    },
+    {
+      "heading": "What the client sees",
+      "paragraphs": [
+        "A refused request gets the HTTP status 429, Too Many Requests. A good limiter also tells clients where they stand through response headers, so a well-behaved client can slow down before it is refused.",
+        "Refusing is not the only option. Requests that must not be lost, such as orders, can be placed on a queue and processed late. Which one happens is a product decision, so say it out loud."
+      ],
+      "points": [
+        "X-RateLimit-Limit: how many requests the window allows.",
+        "X-RateLimit-Remaining: how many are left in the current window.",
+        "X-RateLimit-Reset: when the allowance is restored.",
+        "Retry-After: sent with a 429, the number of seconds to wait before trying again."
+      ]
+    },
+    {
+      "heading": "When the limiter itself fails",
+      "paragraphs": [
+        "The limiter is on the path of every request, so its own failure has to be planned for. If Redis cannot be reached there are two choices. Fail open lets every request through: the service stays up but is unprotected. Fail closed refuses every request: the service is protected, and a limiter outage has become a full outage.",
+        "General API limits usually fail open, because the limiter exists to protect the service and should not be the thing that takes it down. Limits that guard security or money, such as login attempts or sending paid SMS codes, fail closed. A middle path is to fall back to a rough counter held in each instance's memory.",
+        "Give the call to Redis a short timeout, so a slow limiter does not slow every request. And know where the technique stops: a flood from thousands of addresses has to be absorbed at the network edge, by a CDN or a dedicated protection service, before an application-level limiter ever sees it."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "I'll put a rate limiter in the API gateway, keyed by user ID, using a token bucket of 100 that refills at 100 a minute so short bursts are allowed. The counters live in Redis and are updated by an atomic script, so every gateway instance shares one count. If Redis is unreachable the general limit fails open and the login limit fails closed.",
+    "mid": "You place the limiter on the server side, describe token bucket or fixed window correctly, keep the counters in Redis, and return a 429 when a client goes over.",
+    "senior": "You compare the algorithms and pick one for a stated reason, and you can explain the window boundary burst. You handle the distributed problems: shared counters, the read-then-write race and its atomic fix, and the extra latency on every request. You say what the client is told, and you decide between failing open and failing closed for each kind of limit.",
+    "mistakes": [
+      "Relying on a limit enforced in the client, which anyone can bypass.",
+      "Keeping counters in each server's memory, so the real limit is multiplied by the number of servers.",
+      "Reading the counter and then writing it as two separate steps, which lets concurrent requests slip through.",
+      "Never saying what happens to traffic when the counter store is down."
+    ]
+  },
+  "recap": [
+    "A rate limiter refuses excess requests cheaply, before they reach expensive work.",
+    "Token bucket is the default: the refill rate sets the average and the bucket size sets the burst.",
+    "A fixed window can let twice the limit through across a boundary, and the sliding window counter narrows that with two counters.",
+    "With several servers, keep the counters in a shared store such as Redis and update them atomically.",
+    "Return a 429 with Retry-After, and decide in advance whether each limit fails open or closed."
+  ]
+}

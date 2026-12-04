@@ -1,0 +1,210 @@
+{
+  "id": "api-design",
+  "track": "patterns",
+  "group": "Serving traffic",
+  "order": 5,
+  "title": "API design",
+  "summary": "Define the requests a client can send and what comes back, in a way that survives retries, growth and change.",
+  "minutes": 15,
+  "notesChapters": [8, 11, 12, 26],
+  "usedIn": ["url-shortener", "news-feed", "chat-system", "payment-system", "hotel-reservation"],
+  "sections": [
+    {
+      "heading": "What an API is, and why it comes early",
+      "paragraphs": [
+        "An API, or application programming interface, is the set of requests a client can send to a system and the responses it gets back. The client may be a phone app, a browser or another service. The API is a contract: once clients depend on it, changing it breaks them.",
+        "In an interview you sketch the API after the estimates and before the architecture. It turns each feature into a named request with inputs and outputs. Each request is then a path you must trace through your design, and marking it as a read or a write shows which paths carry the load.",
+        "Most client-facing APIs use HTTP, the protocol of the web, and send data as JSON, a text format of named fields. The usual style for arranging such an API is called REST."
+      ]
+    },
+    {
+      "heading": "Resources and verbs",
+      "paragraphs": [
+        "REST models a system as resources: the things it stores, such as links, posts or payments. A resource has a path written as a plural noun, and one item is addressed by its ID. So /v1/posts is the collection and /v1/posts/42 is one post.",
+        "The HTTP method says what to do to the resource, so the path never needs a verb. An operation is idempotent if repeating it leaves the same result as doing it once. That decides whether a request is safe to send again."
+      ],
+      "table": {
+        "columns": ["Method", "Meaning", "Idempotent"],
+        "rows": [
+          ["GET", "Read. Changes nothing.", "Yes"],
+          ["POST", "Create a resource or trigger an action.", "No"],
+          ["PUT", "Replace a resource with the one sent.", "Yes"],
+          ["PATCH", "Change some fields.", "Depends on the change"],
+          ["DELETE", "Remove a resource.", "Yes"]
+        ]
+      },
+      "example": {
+        "title": "A URL shortener in two requests",
+        "lines": [
+          "POST /v1/urls with body { \"longUrl\": \"https://example.com/a/very/long/path\" }",
+          "Returns 201 Created and { \"shortUrl\": \"https://sho.rt/aB3xK9q\" }.",
+          "GET /aB3xK9q",
+          "Returns 302 Found with the long URL in a Location header. The browser follows it."
+        ]
+      }
+    },
+    {
+      "heading": "Requests, responses and status codes",
+      "paragraphs": [
+        "A request has four places for information. The path names the resource. The query string, the part after the question mark, carries filters and options for reads. The body carries the data for a write. Headers carry facts about the request itself, such as who is calling.",
+        "A response has a status code and usually a body. The code is a three-digit number that tells the client what happened. Codes starting with 2 mean success, 3 a redirect, 4 a mistake by the client, and 5 a failure in the server. With most 4xx codes the client must change the request before sending it again. A 5xx may be retried unchanged.",
+        "Errors should have one shape everywhere: a fixed code a program can test and a message a person can read, such as { \"error\": { \"code\": \"alias_taken\", \"message\": \"That alias is in use.\" } }."
+      ],
+      "table": {
+        "columns": ["Code", "Meaning", "Typical use"],
+        "rows": [
+          ["200 OK", "Success", "A read or an update"],
+          ["201 Created", "A new resource exists", "Reply to a POST"],
+          ["400 Bad Request", "Invalid input", "A missing or malformed field"],
+          ["401 and 403", "Not logged in; not allowed", "Bad token; someone else's data"],
+          ["404 Not Found", "No such resource", "Unknown ID"],
+          ["409 Conflict", "Clashes with current state", "Room already booked"],
+          ["429 Too Many Requests", "Rate limit reached", "Client must slow down"],
+          ["500 and 503", "Server error; unavailable", "Retry later"]
+        ]
+      }
+    },
+    {
+      "heading": "Pagination: offset versus cursor",
+      "paragraphs": [
+        "A list request must never return everything. A feed of ten thousand posts is sent a page at a time. There are two ways to say where the next page starts.",
+        "Offset pagination sends a position: ?offset=40&limit=20 means skip 40 items and return 20. It is easy, and a client can jump to any page. But the database must walk past every skipped row, so deep pages are slow. And if new items arrive while a user is paging, everything shifts down and the next page repeats items already shown.",
+        "Cursor pagination sends a marker for the last item seen. The server returns the items after it and a cursor for the next page. With an index, the database goes straight to that spot however deep it is, and new arrivals shift nothing. The cost is that a client cannot jump to page 50. Use cursors for feeds, messages and anything that grows."
+      ],
+      "example": {
+        "title": "Reading a news feed with a cursor",
+        "lines": [
+          "GET /v1/me/feed?limit=20",
+          "Returns 200 with { \"items\": [20 posts], \"nextCursor\": \"post_981\" }.",
+          "GET /v1/me/feed?limit=20&after=post_981",
+          "Returns the next 20 posts, all older than post_981, and a new cursor.",
+          "When nextCursor is null, the client has reached the end."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "Why offsets misbehave on a live feed. Five new posts arrive between two requests, so skipping 20 now lands five items early and the user sees five posts twice. A cursor names the last post seen, so it is unaffected.",
+        "nodes": [
+          { "id": "p1", "label": "Page 1: offset 0", "column": 0, "note": "Posts 1 to 20" },
+          { "id": "new", "label": "5 new posts arrive", "column": 1, "note": "Everything shifts down 5" },
+          { "id": "p2off", "label": "Page 2: offset 20", "column": 2, "note": "Old posts 16 to 35" },
+          { "id": "p2cur", "label": "Page 2: after post 20", "column": 2, "note": "Old posts 21 to 40" }
+        ],
+        "edges": [
+          { "from": "p1", "to": "new" },
+          { "from": "new", "to": "p2off", "label": "5 repeats" },
+          { "from": "new", "to": "p2cur", "label": "no repeats" }
+        ]
+      }
+    },
+    {
+      "heading": "Retries and idempotency keys",
+      "paragraphs": [
+        "Networks lose responses. A client sends a payment request, the server charges the card, and the reply never arrives. The client sees a timeout and cannot tell whether the charge happened. If it retries a plain POST, the customer may be charged twice. If it does not, the order may never be paid.",
+        "An idempotency key makes the retry safe. The client generates a random unique ID, usually a UUID, for each operation and sends it in a header. The server stores the key with the result, in a column the database forces to be unique. When a request arrives with a key already stored, the server does nothing new and returns the saved result.",
+        "Use one on every write that must not happen twice: payments, orders, bookings. Clients should also wait longer between each retry, which is called exponential backoff, so a struggling server is not flooded."
+      ],
+      "example": {
+        "title": "A payment that is safe to retry",
+        "lines": [
+          "POST /v1/payments",
+          "Header: Idempotency-Key: 7f3c9a2e-41d0-4b8e-9c55-0a1b2c3d4e5f",
+          "Body: { \"orderId\": \"ord_512\", \"amount\": \"49.99\", \"currency\": \"EUR\" }",
+          "First call: 201 Created with { \"paymentId\": \"pay_88\", \"status\": \"processing\" }.",
+          "Retry with the same key: the same response, and no second charge.",
+          "The amount is a string because floating-point numbers cannot hold decimal money exactly."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "The first request charges the card, but its reply is lost. The retry carries the same key, so the service finds the stored result and returns it without charging again.",
+        "nodes": [
+          { "id": "first", "label": "First attempt", "column": 0, "note": "Reply is lost" },
+          { "id": "retry", "label": "Retry", "column": 0, "note": "Gets the saved result" },
+          { "id": "svc", "label": "Payment service", "column": 1, "note": "Looks up the key first" },
+          { "id": "db", "label": "Database", "column": 2, "note": "One row per key" }
+        ],
+        "edges": [
+          { "from": "first", "to": "svc", "label": "1. POST, key K7" },
+          { "from": "svc", "to": "db", "label": "2. charge, save K7" },
+          { "from": "retry", "to": "svc", "label": "3. POST, key K7" }
+        ]
+      }
+    },
+    {
+      "heading": "Authentication, rate limits and versions",
+      "paragraphs": [
+        "Authentication is proving who the caller is. The client logs in once, receives a token, and sends it in the Authorization header of every request. The server works out the user from the token. It must never trust a user ID sent in the body, since anyone can type someone else's. That is why the feed path is /v1/me/feed. A missing or bad token gets 401. A valid user asking for something they may not see gets 403.",
+        "A rate limit caps how many requests one client may send in a period, which protects the system from abuse and from buggy clients. Past the limit the server answers 429, with a Retry-After header saying how long to wait.",
+        "Versioning lets the API change without breaking old clients. Put a version in the path, such as /v1/. Adding an optional field is safe. Removing or renaming one is a breaking change and needs /v2/, with both versions running until old clients have moved."
+      ]
+    },
+    {
+      "heading": "REST, RPC or a persistent connection",
+      "paragraphs": [
+        "REST is one of several styles. In plain HTTP the client asks and the server answers; the server cannot speak first. When the server must push data, such as a new chat message, a connection has to stay open.",
+        "Between companies the push is usually a webhook. You register a URL, and the other party sends an HTTP request to it when something happens, as a payment provider does when a payment settles."
+      ],
+      "table": {
+        "columns": ["Style", "How it works", "Fits", "Costs"],
+        "rows": [
+          ["REST", "Resources, HTTP methods, JSON", "Public and client-facing APIs", "Wordy; several calls to fill one screen"],
+          ["RPC, such as gRPC", "Call a named function on another server, in compact binary", "Calls between internal services", "Both sides share schema files; hard to read by hand"],
+          ["WebSocket", "One connection stays open and either side sends at any time", "Chat, live location, games", "Servers hold a connection per user, so they are no longer stateless"],
+          ["Server-sent events", "The server streams updates down one open response", "Notifications, live scores", "One direction only"]
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "One chat app, two styles. Login and message history are ordinary HTTP requests. New messages travel over a WebSocket that stays open, so the server can push to Bob the moment Alice sends.",
+        "nodes": [
+          { "id": "alice", "label": "Alice's phone", "column": 0 },
+          { "id": "bob", "label": "Bob's phone", "column": 0 },
+          { "id": "api", "label": "API servers", "column": 1, "note": "HTTP, stateless" },
+          { "id": "chat", "label": "Chat servers", "column": 1, "note": "Hold open WebSockets" },
+          { "id": "store", "label": "Message store", "column": 2 }
+        ],
+        "edges": [
+          { "from": "alice", "to": "api", "label": "login, history" },
+          { "from": "alice", "to": "chat", "label": "1. send message" },
+          { "from": "chat", "to": "store", "label": "2. save" },
+          { "from": "chat", "to": "bob", "label": "3. push" },
+          { "from": "api", "to": "store", "label": "read" }
+        ]
+      }
+    },
+    {
+      "heading": "How an API goes wrong",
+      "paragraphs": [
+        "Most API mistakes are cheap to make and expensive to undo, because clients come to depend on them.",
+        "In an interview, three to five requests are enough. Cover the main write, the main read, and whichever call hides the hardest problem."
+      ],
+      "points": [
+        "Verbs in paths, such as /getUser or /createPost. The method already says what is being done.",
+        "Lists with no limit. They work in testing and time out once real data arrives.",
+        "Writes that cannot be retried safely. Sooner or later a network failure duplicates one.",
+        "Answering 200 with an error inside the body. Clients, caches and monitoring all read the status code.",
+        "Sequential IDs in public paths, which let anyone walk through every record by counting.",
+        "Designs that need ten requests to draw one screen. On a mobile network each round trip can take 100 ms or more."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "I'll define the two core requests first. Creating a payment is a POST to /v1/payments with an idempotency key in the header, so a retry after a timeout can't charge twice. Listing payments is a GET with cursor pagination, because the list grows without limit.",
+    "mid": "You list sensible REST endpoints with methods, paths, inputs, outputs and the main status codes, and you paginate lists.",
+    "senior": "You design for failure and growth: idempotency keys on writes that must not repeat, cursors where data shifts, identity taken from the token, rate limits and a versioning plan. You choose REST, RPC or a persistent connection for each use and say why, and you tie each request to the read or write path it loads.",
+    "mistakes": [
+      "Skipping the API and going straight to boxes, which leaves the design with nothing concrete to serve.",
+      "Naming endpoints with no request or response shape, so nobody can tell what data moves.",
+      "Designing a payment or booking request that acts twice when the client retries.",
+      "Using offset pagination on a feed that changes while the user scrolls."
+    ]
+  },
+  "recap": [
+    "Paths name resources, HTTP methods say what to do, and status codes say what happened.",
+    "GET, PUT and DELETE are safe to repeat; POST is not unless it carries an idempotency key.",
+    "Never return an unbounded list, and prefer cursors for data that grows or shifts.",
+    "Take identity from the token, rate-limit every client, and put a version in the path from the start.",
+    "Use REST for client-facing calls, RPC between services, and a persistent connection when the server must push."
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "id": "news-feed",
+  "title": "Design a News Feed",
+  "summary": "The home timeline of a social app: users publish posts and see a feed of posts from the people they follow.",
+  "notesChapter": 11,
+  "scale": {
+    "readWriteRatio": 10,
+    "designTrafficRps": 2500,
+    "given": [
+      "10 million daily active users.",
+      "Each opens the feed about 10 times a day and posts about once a day.",
+      "A post is about 1 KB of text.",
+      "Peak traffic is about twice the average."
+    ],
+    "notes": [
+      "100 million feed loads a day ÷ 86,400 seconds ≈ 1,160 reads/s.",
+      "10 million posts a day ÷ 86,400 ≈ 116 writes/s, so about 10 reads per write.",
+      "Average total ≈ 1,270 req/s; at twice that the peak is about 2,500 req/s.",
+      "10 million posts × 1 KB = 10 GB of new text a day, about 3.7 TB a year."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a news feed, like the home timeline on Facebook or Twitter.",
+    "difficulty": "Core",
+    "topics": ["Fan-out", "Caching", "Queues"],
+    "clarify": [
+      { "ask": "What are the core features?", "answer": "Publishing a post, and seeing a feed of posts from the people you follow." },
+      { "ask": "Is this for mobile, web, or both?", "answer": "Both." },
+      { "ask": "How is the feed ordered?", "answer": "Newest first. No ranking for now." },
+      { "ask": "How many daily active users?", "answer": "10 million. Each opens the feed about 10 times a day and posts about once a day." },
+      { "ask": "How many people can a user follow?", "answer": "Up to 5,000. A few accounts have millions of followers." },
+      { "ask": "Can posts contain images or video?", "answer": "Yes, but media storage is out of scope. Assume it lives elsewhere and is served through a CDN." },
+      { "ask": "How quickly must a new post appear in friends' feeds?", "answer": "Within a few seconds. It doesn't have to be instant." }
+    ],
+    "functional": [
+      { "text": "A user can publish a post.", "keywords": ["publish", "post", "create", "write"] },
+      { "text": "A user sees a feed of posts from the people they follow.", "keywords": ["feed", "timeline"] },
+      { "text": "The feed is newest first.", "keywords": ["chronolog", "newest", "recent", "order", "sort"], "must": false },
+      { "text": "Posts can include images and video.", "keywords": ["media", "image", "video", "photo"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Loading the feed is fast.", "keywords": ["latency", "fast", "ms", "millisecond", "quick"] },
+      { "text": "Highly available.", "keywords": ["availab", "uptime", "fault", "reliab"] },
+      { "text": "Eventual consistency is fine: a post may take a few seconds to appear.", "keywords": ["eventual", "consisten", "few seconds", "delay", "stale"] },
+      { "text": "Scales to 10 million daily users, with reads far outnumbering writes.", "keywords": ["scal", "read-heavy", "read heavy", "10 million", "10m"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "10 million users each open the feed 10 times a day. About how many feed loads per second?",
+        "unit": "reads/s",
+        "min": 1000,
+        "max": 1300,
+        "hint": "100 million loads a day, divided by 86,400 seconds in a day.",
+        "working": "100,000,000 ÷ 86,400 ≈ 1,160 feed loads per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "Each user posts about once a day. About how many posts per second?",
+        "unit": "writes/s",
+        "min": 100,
+        "max": 130,
+        "hint": "10 million posts a day, divided by 86,400.",
+        "working": "10,000,000 ÷ 86,400 ≈ 116 posts per second, a tenth of the read rate."
+      },
+      {
+        "kind": "number",
+        "prompt": "A post is about 1 KB of text. About how much new text is stored per year, in terabytes?",
+        "unit": "TB",
+        "min": 3,
+        "max": 4.5,
+        "hint": "10 million posts × 1 KB is 10 GB a day. Multiply by 365.",
+        "working": "10 GB a day × 365 ≈ 3,650 GB ≈ 3.7 TB a year."
+      }
+    ],
+    "api": [
+      { "text": "A POST endpoint to publish a post, with the content and the user's auth token.", "keywords": ["post"] },
+      { "text": "A GET endpoint to fetch the user's feed.", "keywords": ["get"] },
+      { "text": "The feed is paginated, with a cursor or page size.", "keywords": ["pag", "cursor", "limit", "offset"], "must": false }
+    ],
+    "design": {
+      "mode": "canvas",
+      "checks": [
+        { "type": "connected", "component": "loadBalancer", "label": "A Load Balancer sits in front of the app servers" },
+        { "type": "connected", "component": "cache", "label": "A Cache serves feed reads" },
+        { "type": "connected", "component": "queue", "label": "A Queue takes the fan-out work off the request path" },
+        { "type": "connected", "component": "database", "label": "A Database stores posts and who follows whom" },
+        { "type": "traffic", "min": 2500, "label": "Traffic is at least 2,500 req/s (the peak)" },
+        { "type": "utilization", "component": "appServer", "max": 0.7, "label": "No App Server is above 70%" },
+        { "type": "utilization", "component": "database", "max": 0.7, "label": "The Database is under 70%" },
+        { "type": "errorRate", "max": 0.001, "label": "No requests are failing" },
+        { "type": "noWarnings", "label": "Nothing is left unconnected, and no queue is backing up" }
+      ],
+      "reference": [
+        { "text": "A load balancer with four stateless app servers.", "keywords": [], "why": "2,500 req/s at the peak, kept near 63% per server." },
+        { "text": "A feed cache: for each user, a ready-made list of post IDs.", "keywords": [], "why": "Loading a feed becomes one cache read, not a query across everyone they follow." },
+        { "text": "A queue between publishing and fan-out.", "keywords": [], "why": "The author gets an answer immediately; workers then add the post to each follower's feed." },
+        { "text": "A database for posts and the follow graph.", "keywords": [], "why": "The source of truth the caches are built from." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Fan-out on write or fan-out on read? And what do you do about an account with 5 million followers?",
+        "points": [
+          { "text": "Fan-out on write (push): add the post to every follower's feed when it is published, so reading is fast.", "keywords": ["push", "on write", "precompute", "pre-compute"] },
+          { "text": "Fan-out on read (pull): build the feed when it is requested, so writing is cheap but reading is slow.", "keywords": ["pull", "on read"] },
+          { "text": "A hybrid: push for ordinary users, pull for celebrity accounts.", "keywords": ["hybrid", "celebrit", "both", "mix"] }
+        ]
+      },
+      {
+        "prompt": "What exactly is stored in the feed cache, and how do you keep it from growing without limit?",
+        "points": [
+          { "text": "Post IDs per user, not whole posts.", "keywords": ["id"] },
+          { "text": "A capped list: only the most recent few hundred.", "keywords": ["cap", "limit", "recent", "trim", "few hundred", "size"] },
+          { "text": "Post bodies and user profiles are fetched from their own caches when the feed is shown.", "keywords": ["hydrat", "fetch", "post cache", "user cache", "own cache", "separate cache", "look up", "lookup"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The fan-out workers fall behind and the queue grows. What do users see, and what do you do?",
+        "points": [
+          { "text": "Posts appear late in friends' feeds, but nothing is lost and reading still works.", "keywords": ["late", "delay", "lag", "stale", "behind"] },
+          { "text": "Add workers; the queue is the buffer while they catch up.", "keywords": ["worker", "consumer", "scale", "add"] },
+          { "text": "Watch the queue depth and alert on it.", "keywords": ["monitor", "alert", "depth", "metric"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The feed cache is lost. How does the feed still load?",
+        "points": [
+          { "text": "Fall back to building the feed from the database.", "keywords": ["database", "db", "pull", "rebuild", "fall back", "fallback"] },
+          { "text": "That is slow and heavy, so rebuild caches gradually, active users first.", "keywords": ["gradual", "active", "warm", "slow", "rate"], "must": false }
+        ]
+      }
+    ]
+  }
+}

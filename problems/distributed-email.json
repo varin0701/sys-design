@@ -1,0 +1,136 @@
+{
+  "id": "distributed-email",
+  "title": "Design a Distributed Email Service",
+  "summary": "A large email service like Gmail: users send and receive email, read it in folders on any device, and search their own mailbox.",
+  "notesChapter": 23,
+  "scale": {
+    "readWriteRatio": 4,
+    "designTrafficRps": 580000,
+    "given": [
+      "1 billion users.",
+      "Each sends about 10 emails a day and receives about 40.",
+      "An email takes about 50 KB in the metadata store (headers and body), attachments not included.",
+      "20% of emails carry an attachment, 500 KB on average."
+    ],
+    "notes": [
+      "1 billion × 10 = 10 billion emails sent a day ÷ 86,400 ≈ 116,000 emails/s.",
+      "1 billion × 40 = 40 billion emails received a day ÷ 86,400 ≈ 463,000 emails/s.",
+      "40 billion × 50 KB = 2 PB a day × 365 = 730 PB of metadata a year.",
+      "20% of 40 billion = 8 billion attachments × 500 KB = 4 PB a day × 365 = 1,460 PB a year."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a large-scale email service like Gmail.",
+    "difficulty": "Advanced",
+    "topics": ["Mail protocols", "Metadata storage", "Search"],
+    "clarify": [
+      { "ask": "How many users?", "answer": "1 billion." },
+      { "ask": "Which features are in scope?", "answer": "Sending and receiving email, fetching it, filtering it, searching it, and protection against spam and viruses. Leave out authentication." },
+      { "ask": "How do clients connect to the mail servers?", "answer": "Mail clients traditionally use SMTP, POP and IMAP. Here, assume clients talk to our servers over HTTP." },
+      { "ask": "How many emails does a user send and receive?", "answer": "About 10 sent and 40 received a day." },
+      { "ask": "How big is an email?", "answer": "About 50 KB in the metadata store, counting headers and body but not attachments." },
+      { "ask": "Are attachments supported?", "answer": "Yes. About 20% of emails carry one, 500 KB on average." },
+      { "ask": "How long is email kept?", "answer": "Until the user deletes it. Work out the storage per year, and never lose an email." },
+      { "ask": "Is it worse for a mailbox to be briefly unavailable or to show the wrong contents?", "answer": "Wrong contents are worse. Prefer consistency; a short pause during a failover is acceptable." }
+    ],
+    "functional": [
+      { "text": "Send and receive emails.", "keywords": ["send and receive", "send email", "send an email", "sending", "receive", "deliver", "compose"] },
+      { "text": "Fetch emails: list the folders and the messages in a folder, and open a message.", "keywords": ["fetch", "folder", "inbox", "list", "view", "read email", "open a message"] },
+      { "text": "Search emails by subject, sender or body.", "keywords": ["search", "full-text", "full text", "find email"] },
+      { "text": "Filter emails, for example by read or unread.", "keywords": ["filter", "unread", "label", "rule"], "must": false },
+      { "text": "Anti-spam and anti-virus checks.", "keywords": ["spam", "virus", "phishing", "malware"], "must": false },
+      { "text": "Emails can carry attachments.", "keywords": ["attach", "file", "image"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Reliable: email is never lost.", "keywords": ["reliab", "durab", "lost", "lose", "data loss"] },
+      { "text": "Available: data is replicated so there is no single point of failure, and partial failures are tolerated.", "keywords": ["availab", "replic", "redundan", "single point", "fault", "uptime"] },
+      { "text": "Scalable to a billion users and petabytes of mail.", "keywords": ["scal", "billion", "petabyte", "growth", "horizontal"] },
+      { "text": "Flexible and easy to extend with new features, one reason to use HTTP for clients instead of the older mail protocols.", "keywords": ["flexib", "extens", "extend", "new feature"], "must": false },
+      { "text": "A user's mailbox is strongly consistent, even at some cost in availability.", "keywords": ["consisten", "correct mailbox", "read-your-writes", "read your writes"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "1 billion users each send about 10 emails a day. About how many emails are sent per second?",
+        "unit": "emails/s",
+        "min": 100000,
+        "max": 133000,
+        "hint": "10 billion emails a day, divided by 86,400 seconds (or by 100,000 for a quick answer).",
+        "working": "1,000,000,000 × 10 = 10 billion a day. 10,000,000,000 ÷ 86,400 ≈ 116,000 emails per second (100,000 if you divide by 100,000)."
+      },
+      {
+        "kind": "number",
+        "prompt": "1 billion users each receive about 40 emails a day, and an email takes about 50 KB of metadata. About how much metadata storage per year, in petabytes?",
+        "unit": "PB",
+        "min": 620,
+        "max": 840,
+        "hint": "40 billion emails a day × 50 KB is 2 PB a day. Multiply by 365.",
+        "working": "1 billion × 40 = 40 billion emails a day. 40 billion × 50 KB = 2,000 billion KB = 2 PB a day. 2 PB × 365 = 730 PB a year."
+      },
+      {
+        "kind": "number",
+        "prompt": "Of the 40 billion emails received a day, 20% carry an attachment of about 500 KB. About how much attachment storage per year, in petabytes?",
+        "unit": "PB",
+        "min": 1240,
+        "max": 1680,
+        "hint": "8 billion attachments a day × 500 KB is 4 PB a day. Multiply by 365.",
+        "working": "40 billion × 20% = 8 billion attachments a day. 8 billion × 500 KB = 4,000 billion KB = 4 PB a day. 4 PB × 365 = 1,460 PB a year, twice the metadata."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/messages sends an email to the recipients in its To, Cc and Bcc fields.", "keywords": ["post+message", "send+message", "send+email", "recipient", "bcc", "compose"] },
+      { "text": "GET /v1/folders lists a user's folders, and GET /v1/folders/{folder_id}/messages lists a folder's messages page by page.", "keywords": ["folder", "paginat", "page", "inbox", "list messages"] },
+      { "text": "GET /v1/messages/{message_id} returns one email: sender, recipients, subject, body and whether it has been read.", "keywords": ["message_id", "message id", "get+message", "subject", "body", "is_read"] },
+      { "text": "Mail servers still talk to each other over SMTP, and new mail is pushed to online clients over a WebSocket.", "keywords": ["smtp", "websocket", "web socket", "imap", "push"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Outgoing mail goes into a queue; SMTP workers take it from there, run spam and virus checks, and deliver it to the recipient's mail server.", "keywords": ["queue", "kafka", "smtp", "outgoing", "outbound", "worker", "mx record"], "why": "Sending to another provider is slow and can fail, so it is done in the background and retried." },
+        { "text": "Incoming mail arrives at SMTP servers, is queued, and is checked by mail processing workers before being stored.", "keywords": ["incoming", "inbound", "receiving", "mail processing", "processing worker", "acceptance"], "why": "Mail from the outside world must be filtered for spam and viruses before it reaches a mailbox, and a queue absorbs bursts." },
+        { "text": "A metadata database partitioned by user ID holds headers and bodies.", "keywords": ["metadata", "bigtable", "cassandra", "nosql", "wide-column", "partitioned by user", "user_id"], "why": "Almost every operation touches one user's mail, and the volume is hundreds of petabytes a year." },
+        { "text": "Attachments go to an object store such as S3.", "keywords": ["object stor", "s3", "blob", "attachment store"], "why": "Large files are cheap to keep there and would bloat the metadata database." },
+        { "text": "Web servers behind a load balancer handle the HTTP API: they validate each email and rate limit senders.", "keywords": ["web server", "api server", "load balancer", "http", "rate limit", "validat"], "must": false, "why": "Request handling is stateless, so it scales the ordinary way." },
+        { "text": "Real-time servers push new mail to online clients over WebSockets, and a search store indexes mail for full-text search.", "keywords": ["websocket", "web socket", "real-time server", "long poll", "elasticsearch", "search store", "search index"], "must": false, "why": "Users expect new mail to appear without refreshing, and search needs its own index." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Design the metadata store: what kind of database, how is it partitioned, and how do you list a folder or show only unread emails quickly?",
+        "points": [
+          { "text": "A NoSQL wide-column store in the style of Bigtable or Cassandra, since relational databases cope poorly with large bodies at this scale and an object store cannot search or mark as read.", "keywords": ["nosql", "bigtable", "cassandra", "wide-column", "wide column", "custom"] },
+          { "text": "Partition by user ID, so all of a user's mail is on one shard and each operation touches one partition.", "keywords": ["user id", "user_id", "partition key", "per user", "by user", "one shard"] },
+          { "text": "Within a folder, emails are sorted by a time-ordered ID used as the clustering key, so the newest page is one range read.", "keywords": ["clustering", "timeuuid", "time-ordered", "sorted", "sort", "newest"] },
+          { "text": "Read and unread emails are kept in separate denormalised tables, because the store cannot filter on a column that is not part of the key.", "keywords": ["denormal", "separate table", "unread table", "two tables", "read and unread"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A user searches their mailbox for a phrase. How does search work, and how is the index kept up to date?",
+        "points": [
+          { "text": "Search is local to one user's mailbox, so the index is partitioned by user ID and a query goes to one partition.", "keywords": ["user id", "user_id", "per user", "one user", "own mailbox", "partition"] },
+          { "text": "A full-text index, for example Elasticsearch, covers subject, sender and body.", "keywords": ["elasticsearch", "inverted index", "full-text", "full text", "lucene", "search index"] },
+          { "text": "Indexing is asynchronous: sending, receiving and deleting an email publish events through a queue such as Kafka to the indexer, while the search itself is synchronous.", "keywords": ["async", "kafka", "queue", "reindex", "re-index", "indexer"] },
+          { "text": "The index is written far more often than it is searched, so at this scale a custom engine built on LSM trees is an alternative to Elasticsearch.", "keywords": ["lsm", "write-heavy", "write heavy", "more writes", "written far more", "custom engine"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A large mail provider is unreachable for an hour and the outgoing queue keeps growing. What happens to the mail?",
+        "points": [
+          { "text": "The emails stay in the queue and are retried later with exponential backoff, so nothing is lost.", "keywords": ["retry", "retried", "retries", "backoff", "back off", "stay in the queue", "requeue"] },
+          { "text": "The queue size is monitored, to tell an unreachable recipient from too few workers, and workers are added when they are the limit.", "keywords": ["monitor", "queue size", "queue length", "more workers", "add workers", "scale", "alert"] },
+          { "text": "Mail for the failing domain is kept apart so it does not delay mail to everyone else, and the sender is told if delivery finally fails.", "keywords": ["per domain", "per-domain", "separate queue", "kept apart", "isolat", "bounce", "dead letter", "dead-letter"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The data centre holding the primary copy of a user's mailbox goes down. What does the user experience?",
+        "points": [
+          { "text": "The mailbox is replicated to another data centre, which takes over.", "keywords": ["replic", "failover", "fail over", "takes over", "another data cent", "second data cent", "multi-dc", "backup"] },
+          { "text": "Consistency is chosen over availability: during the failover the mailbox may be briefly unavailable rather than show a stale or wrong state.", "keywords": ["consisten", "unavailab", "briefly", "pause", "stale", "read-only", "read only"] },
+          { "text": "Incoming mail is not lost meanwhile: it waits in queues, and sending servers retry.", "keywords": ["queue", "retry", "retries", "buffer", "not lost"], "must": false }
+        ]
+      }
+    ]
+  }
+}

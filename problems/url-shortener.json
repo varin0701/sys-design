@@ -148,5 +148,121 @@
       "strong": "Identifies the first component to saturate, what happens when the cache or a server dies, and how the design degrades.",
       "weak": "Claims the design 'scales' without saying where it breaks or what a failure looks like."
     }
-  ]
+  ],
+  "practice": {
+    "prompt": "Design a URL shortener like bit.ly.",
+    "difficulty": "Foundation",
+    "topics": ["Read-heavy", "Caching", "ID generation"],
+    "clarify": [
+      { "ask": "How many new links are created each month?", "answer": "About 100 million." },
+      { "ask": "How often is a link visited compared with created?", "answer": "Roughly 100 redirects for every new link." },
+      { "ask": "How long are links kept?", "answer": "Five years. A link can also be given an expiry date." },
+      { "ask": "Can users choose their own short code?", "answer": "Custom aliases are a nice-to-have." },
+      { "ask": "Do we need click analytics?", "answer": "Not in this session. Treat it as out of scope, but don't make it impossible later." },
+      { "ask": "How fast and how available must redirects be?", "answer": "Well under 100 ms, and a redirect should practically never fail." },
+      { "ask": "How big is one stored record?", "answer": "Assume about 500 bytes." }
+    ],
+    "functional": [
+      { "text": "Create a short link from a long URL.", "keywords": ["shorten", "short url", "short link", "create", "generate"] },
+      { "text": "Visiting a short link redirects to the original URL.", "keywords": ["redirect", "resolve", "original url", "look up", "lookup"] },
+      { "text": "Links can expire.", "keywords": ["expir", "ttl"], "must": false },
+      { "text": "Users can choose a custom alias.", "keywords": ["custom", "alias", "vanity"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Redirects are fast: low latency, well under 100 ms.", "keywords": ["latency", "fast", "ms", "millisecond", "quick"] },
+      { "text": "Highly available: a redirect practically never fails.", "keywords": ["availab", "uptime", "fault", "reliab", "99"] },
+      { "text": "Scales to about 4,000 requests a second, almost all of them reads.", "keywords": ["scal", "read-heavy", "read heavy", "throughput", "traffic"] },
+      { "text": "Short codes can't be guessed in sequence.", "keywords": ["guess", "predict", "random", "enumerat"], "must": false },
+      { "text": "Durable: a link that was created is never lost.", "keywords": ["durab", "lost", "lose", "persist"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "100 million new URLs a month. About how many writes per second?",
+        "unit": "writes/s",
+        "min": 30,
+        "max": 50,
+        "hint": "Divide by the seconds in a month, about 2.6 million.",
+        "working": "100,000,000 ÷ 2,600,000 ≈ 39 writes per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "100 reads for every write. About how many reads per second?",
+        "unit": "reads/s",
+        "min": 3000,
+        "max": 5000,
+        "hint": "Multiply your writes per second by 100.",
+        "working": "39 × 100 ≈ 3,900 reads per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "Records of about 500 bytes, kept for 5 years. About how much storage, in terabytes?",
+        "unit": "TB",
+        "min": 2,
+        "max": 4,
+        "hint": "100 million × 12 × 5 records, times 500 bytes. One terabyte is a trillion bytes.",
+        "working": "6 billion records × 500 bytes = 3 trillion bytes = 3 TB."
+      }
+    ],
+    "api": [
+      { "text": "A POST endpoint that takes the long URL and returns the short URL.", "keywords": ["post"] },
+      { "text": "A GET on the short code that answers with a redirect.", "keywords": ["get"] },
+      { "text": "Says which redirect status and why: 302 to see every click, 301 to shed load.", "keywords": ["301", "302"], "must": false }
+    ],
+    "design": {
+      "mode": "canvas",
+      "checks": [
+        { "type": "connected", "component": "loadBalancer", "label": "A Load Balancer sits in front of the app servers" },
+        { "type": "connected", "component": "cache", "label": "A Cache is on the read path" },
+        { "type": "connected", "component": "database", "label": "A Database stores the links" },
+        { "type": "traffic", "min": 3900, "label": "Traffic is at least 3,900 req/s" },
+        { "type": "utilization", "component": "appServer", "max": 0.7, "label": "No App Server is above 70%" },
+        { "type": "utilization", "component": "database", "max": 0.7, "label": "The Database is under 70%" },
+        { "type": "errorRate", "max": 0.001, "label": "No requests are failing" },
+        { "type": "noWarnings", "label": "Nothing is left unconnected" }
+      ],
+      "reference": [
+        { "text": "A load balancer with six stateless app servers, each near 65%.", "keywords": [], "why": "3,900 req/s at 1,000 per server needs headroom, and room to lose one." },
+        { "text": "A cache beside the database, read first (cache-aside).", "keywords": [], "why": "99% of traffic is reads and a link never changes." },
+        { "text": "Read replicas behind the primary.", "keywords": [], "must": false, "why": "So the database tier survives a cold or dead cache." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "How do you generate the short code, and how do you guarantee it is unique?",
+        "points": [
+          { "text": "Names a scheme: a counter in base62, a hash of the URL, or a random code.", "keywords": ["base62", "base 62", "counter", "hash", "random", "sequence", "snowflake"] },
+          { "text": "Says how uniqueness is guaranteed: unique by construction, or check for a collision and retry.", "keywords": ["collision", "unique", "retry", "conflict"] },
+          { "text": "Sizes the code: 7 characters of base62 is about 3.5 trillion.", "keywords": ["7 char", "seven", "62^", "trillion", "length"], "must": false },
+          { "text": "Avoids a guessable sequence and a single counter bottleneck: scramble the IDs, hand out ranges.", "keywords": ["range", "block", "scrambl", "shuffl", "guess", "predict"], "must": false }
+        ]
+      },
+      {
+        "prompt": "What do you store, in what kind of database, and what happens when it outgrows one machine?",
+        "points": [
+          { "text": "A record keyed by the short code, holding the long URL and expiry.", "keywords": ["short code", "key", "long url"] },
+          { "text": "Chooses a kind of database for a reason: a key-value store suits lookups by key with no joins.", "keywords": ["key-value", "key value", "nosql", "dynamo", "cassandra", "sql", "relational", "postgres", "mysql"] },
+          { "text": "Shards or partitions the data by the short code.", "keywords": ["shard", "partition", "consistent hash"] }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The cache goes down. What happens, and does your design survive?",
+        "points": [
+          { "text": "Every read falls through to the database.", "keywords": ["database", "db"] },
+          { "text": "It survives only with spare read capacity: replicas or headroom.", "keywords": ["replica", "headroom", "capacity", "overload"] },
+          { "text": "Meanwhile: shed or rate-limit load, and bring the cache back warm.", "keywords": ["warm", "rate limit", "rate-limit", "shed", "throttl"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The primary database fails. What still works?",
+        "points": [
+          { "text": "Redirects keep working from the cache and replicas.", "keywords": ["cache", "replica", "read", "redirect"] },
+          { "text": "Creating links fails until a replica is promoted.", "keywords": ["write", "promot", "failover", "fail over", "creat"] },
+          { "text": "With asynchronous replication, the last few writes may be lost.", "keywords": ["async", "lost", "lose", "lag"], "must": false }
+        ]
+      }
+    ]
+  }
 }

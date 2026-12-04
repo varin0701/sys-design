@@ -1,0 +1,194 @@
+{
+  "id": "geospatial-indexing",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 15,
+  "title": "Geospatial indexing: geohash and quadtrees",
+  "summary": "Cut the map into cells and give each an id, so that finding what is near a point becomes a lookup of a few cells on an ordinary index.",
+  "minutes": 15,
+  "notesChapters": [16, 17, 18],
+  "usedIn": ["proximity-service", "nearby-friends", "google-maps"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "A proximity query asks for things near a point: restaurants within 500 metres, drivers within 2 km. Each thing has a latitude, its position north or south, and a longitude, its position east or west.",
+        "The direct query asks for rows whose latitude lies between two values and whose longitude lies between two others. It is slow because a database index sorts by one value. An index on latitude finds every place in a band 1 km tall that circles the planet. An index on longitude finds a strip running from pole to pole. Each can hold tens of thousands of the 200 million rows, and the database must intersect the two sets to find the few hundred in both.",
+        "Geospatial indexes fix this by turning two dimensions into one. The map is cut into cells, each cell gets an id, and nearby places share a cell. \"What is near here\" becomes \"what is in these cells\", which an ordinary index answers."
+      ]
+    },
+    {
+      "heading": "Fixed grids and their flaw",
+      "paragraphs": [
+        "The plainest scheme is a fixed grid: equal squares, say 1 km on a side, numbered by row and column. Each place stores its cell number, and a search reads the user's cell and the ones around it.",
+        "The flaw is that the world is not evenly filled. A 1 km cell in central Tokyo holds thousands of places, and millions of cells over ocean and desert hold none. One cell size is too coarse for cities and too fine for everywhere else. The schemes that follow keep the grid and add a hierarchy of sizes."
+      ]
+    },
+    {
+      "heading": "Geohash: a grid you can zoom",
+      "paragraphs": [
+        "Geohash builds the cell id one bit at a time. Split the world in half by longitude, and write 0 for the western half or 1 for the eastern. Split the chosen half by latitude: 0 for south, 1 for north. Keep alternating, halving the remaining box each time. Every 5 bits become one character from an alphabet of 32 digits and lower-case letters.",
+        "Each extra character divides a cell into 32 smaller ones, so the length of the string is the precision. A cell's id begins with the id of the cell that contains it, so places that share a prefix are in the same larger cell. Fetching everything in a cell is a prefix match on a sorted index, which any database can do."
+      ],
+      "example": {
+        "title": "City Hall, San Francisco: latitude 37.7767, longitude -122.4167",
+        "lines": [
+          "Longitude -122.4: western half (0), western half again (0), then eastern (1).",
+          "Latitude 37.8: northern half (1), then southern (0).",
+          "Interleaved, longitude first: 0 1 0 0 1. That is 9 in the geohash alphabet.",
+          "Carrying on gives 9q8yym at six characters, a cell about 1.2 km by 600 m.",
+          "A point 300 m away hashes to 9q8yyk: the same first five characters and a different sixth."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "Each character added to a geohash picks one of 32 cells inside the previous one. All five of these cells contain San Francisco's City Hall.",
+        "nodes": [
+          { "id": "g1", "label": "9", "column": 0, "note": "5,000 km × 5,000 km" },
+          { "id": "g2", "label": "9q", "column": 1, "note": "1,250 km × 625 km" },
+          { "id": "g3", "label": "9q8", "column": 2, "note": "156 km × 156 km" },
+          { "id": "g4", "label": "9q8y", "column": 3, "note": "39 km × 20 km" },
+          { "id": "g5", "label": "9q8yy", "column": 4, "note": "4.9 km × 4.9 km" }
+        ],
+        "edges": [
+          { "from": "g1", "to": "g2", "label": "+ q" },
+          { "from": "g2", "to": "g3", "label": "+ 8" },
+          { "from": "g3", "to": "g4", "label": "+ y" },
+          { "from": "g4", "to": "g5", "label": "+ y" }
+        ]
+      }
+    },
+    {
+      "heading": "Choosing a precision, and the boundary problem",
+      "paragraphs": [
+        "Pick the longest geohash whose cell is still about as large as the search radius. Longer than that, and the search area spills beyond the cells that are checked. Shorter, and each lookup returns far more places than needed. The sizes in the table are measured at the equator, and cells get narrower from east to west towards the poles.",
+        "A cell edge is an arbitrary line. Two cafes 20 metres apart on either side of one have different geohashes, and a user near the edge is closer to places in the next cell than to most of their own. Sometimes the ids have nothing in common: two points 200 m apart across the Greenwich meridian in London hash to gcpuzg and u10hb5. A shared prefix means near, but near does not mean a shared prefix.",
+        "The fix is to search the user's cell and its eight neighbours, which a geohash library computes directly. Those nine lookups return candidates. The server then computes the true distance to each, drops those outside the radius, and sorts the rest."
+      ],
+      "table": {
+        "columns": ["Geohash length", "Cell size", "Search radius it suits"],
+        "rows": [
+          ["4", "39 km × 20 km", "5 km to 20 km"],
+          ["5", "4.9 km × 4.9 km", "0.6 km to 4.9 km"],
+          ["6", "1.2 km × 610 m", "150 m to 600 m"],
+          ["7", "153 m × 153 m", "Under 150 m"]
+        ]
+      },
+      "example": {
+        "title": "Restaurants within 500 m of City Hall",
+        "lines": [
+          "500 m needs length 6. The user's cell is 9q8yym.",
+          "Compute its 8 neighbours and read all 9 cells from the index, in parallel.",
+          "The 9 cells cover 9 × 1.2 km × 0.61 km ≈ 6.6 square km. The circle covers 3.14 × 0.5 × 0.5 ≈ 0.79 square km.",
+          "So about 12% of the candidates are in range. Checking a few hundred distances in memory takes well under a millisecond.",
+          "If too few remain, repeat at length 5 to widen the search."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "A radius search with geohash. The index only narrows the candidates, and the distance filter gives the exact answer.",
+        "nodes": [
+          { "id": "user", "label": "User location", "column": 0, "note": "lat, long, 500 m" },
+          { "id": "hash", "label": "Geohash at length 6", "column": 1, "note": "9q8yym" },
+          { "id": "cells", "label": "9 cell lookups", "column": 2, "note": "cell + 8 neighbours" },
+          { "id": "filter", "label": "Distance filter", "column": 3, "note": "keep those within 500 m" },
+          { "id": "result", "label": "Sorted results", "column": 4, "note": "nearest first" }
+        ],
+        "edges": [
+          { "from": "user", "to": "hash", "label": "encode" },
+          { "from": "hash", "to": "cells", "label": "add neighbours" },
+          { "from": "cells", "to": "filter", "label": "candidates" },
+          { "from": "filter", "to": "result", "label": "about 12% kept" }
+        ]
+      }
+    },
+    {
+      "heading": "Quadtrees: cells that adapt to density",
+      "paragraphs": [
+        "A quadtree lets the data choose the cell sizes. It is a tree held in memory. The root is the whole world. Any cell holding more than a set number of places, say 100, is split into four quarters, and the rule repeats. Cities end up as many small leaf cells and oceans as a few huge ones, each with at most 100 places.",
+        "To search, walk from the root to the leaf that contains the user and take its places. If more are needed, add the neighbouring leaves. That makes a quadtree a natural fit for \"the nearest 20, however far\", where a geohash fits \"everything within 500 m\".",
+        "It is small: 200 million places at 100 per leaf is 2 million leaves, under 2 GB with their ids. The costs are operational. Each server builds the tree when it starts, which takes minutes, so a new release goes out to a few servers at a time. Adding a place means changing every server's copy under a lock, or waiting for the next rebuild."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A quadtree splits only where places are dense. Three quarters of this world stay as single leaves, and the crowded one is divided again.",
+        "nodes": [
+          { "id": "root", "label": "World", "column": 0, "note": "9,127 places: split" },
+          { "id": "nw", "label": "North-west", "column": 1, "note": "40 places: leaf" },
+          { "id": "ne", "label": "North-east", "column": 1, "note": "9,000 places: split" },
+          { "id": "sw", "label": "South-west", "column": 1, "note": "12 places: leaf" },
+          { "id": "se", "label": "South-east", "column": 1, "note": "75 places: leaf" },
+          { "id": "ne1", "label": "NE quarter 1", "column": 2, "note": "split again" },
+          { "id": "ne2", "label": "NE quarter 2", "column": 2, "note": "90 places: leaf" },
+          { "id": "ne3", "label": "NE quarter 3", "column": 2, "note": "split again" },
+          { "id": "ne4", "label": "NE quarter 4", "column": 2, "note": "60 places: leaf" }
+        ],
+        "edges": [
+          { "from": "root", "to": "nw" },
+          { "from": "root", "to": "ne" },
+          { "from": "root", "to": "sw" },
+          { "from": "root", "to": "se" },
+          { "from": "ne", "to": "ne1" },
+          { "from": "ne", "to": "ne2" },
+          { "from": "ne", "to": "ne3" },
+          { "from": "ne", "to": "ne4" }
+        ]
+      }
+    },
+    {
+      "heading": "Choosing between them",
+      "paragraphs": [
+        "Google's S2 library is a third option. It projects the globe onto the faces of a cube, divides each face the way a quadtree does, and numbers the cells along a curve that keeps neighbours close in number. Its strength is covering an arbitrary shape, such as a delivery zone, with a mix of cell sizes. Checking whether a point is inside such a zone is called geofencing.",
+        "In an interview, geohash is usually the right default: it needs no special database and is easy to reason about aloud. Many databases also ship a spatial index, such as PostGIS for PostgreSQL or the geo commands in Redis. Naming one is fine once you can explain what it does underneath."
+      ],
+      "table": {
+        "columns": ["Index", "Strength", "Cost"],
+        "rows": [
+          ["Fixed grid", "Trivial to build", "One cell size for city and ocean"],
+          ["Geohash", "A string column in any database, easy to update", "Fixed precision per query, and boundary cases"],
+          ["Quadtree", "Adapts to density, good for nearest-k queries", "In memory on every server, slow to start, harder to update"],
+          ["S2", "Covers arbitrary regions with mixed cell sizes", "More to implement and explain"]
+        ]
+      }
+    },
+    {
+      "heading": "Moving objects versus fixed places",
+      "paragraphs": [
+        "Restaurants stay put. 200 million of them change rarely and searches are almost all reads, so the index is a table of geohash and place id, copied to read replicas and cached by cell. A day's delay before a new business appears is acceptable.",
+        "Drivers and friends move. 10 million active users reporting every 30 seconds is about 333,000 location writes a second, and each can move a user from one cell to another. Rewriting an on-disk index at that rate is wasted effort, because a position is worthless a minute later. Keep only the latest position per user in memory, for example in Redis, with a time to live so that users who stop reporting disappear. History, if wanted, goes to a separate store built for heavy writes.",
+        "Not every location feature needs a spatial index. To find nearby friends, the candidates are already known: fetch each friend's last position and compute the distance. Cells matter when the candidates could be anyone."
+      ]
+    },
+    {
+      "heading": "How it fails, and when to skip it",
+      "paragraphs": [
+        "For a few thousand points, skip all of this. Computing the distance to every one of them takes about a millisecond, and no index is needed."
+      ],
+      "points": [
+        "Skipping the neighbours: results silently miss places a few metres across a cell edge.",
+        "Hot cells: a city-centre cell returns thousands of places and takes most of the queries. Use a longer geohash there, cap the results, and cache by cell.",
+        "Sparse areas: nine cells return nothing. Widen one level at a time, up to a limit.",
+        "Caching by raw coordinates: GPS readings wander by metres, so no two requests share a key. Cache by geohash.",
+        "Stale positions for moving objects: expire them, and show when each was last updated."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "A range query on latitude and longitude can't use one index well, so I'll store a geohash for each business and index that. For a 500 metre radius I'd use length 6, look up the user's cell and its eight neighbours, then filter by true distance and sort. Businesses rarely change, so that table sits on read replicas with a cache keyed by geohash.",
+    "mid": "You explain why latitude and longitude ranges are slow, describe geohash or a quadtree, and remember to check the neighbouring cells.",
+    "senior": "You choose the precision from the radius and show the arithmetic. You compare geohash with a quadtree by what each costs to operate, not only by how it works. You separate fixed places from moving objects and change the storage to match, and you deal with dense cells, empty cells and what to cache.",
+    "mistakes": [
+      "Querying only the user's own cell and missing places across the boundary.",
+      "Returning everything in the nine cells without filtering by real distance.",
+      "Using the same on-disk index for objects that move every few seconds.",
+      "Claiming that nearby points always share a geohash prefix."
+    ]
+  },
+  "recap": [
+    "An ordinary index sorts on one value, so a geospatial index turns a position into a single cell id.",
+    "A geohash is a string in which each extra character means a smaller cell, and a shared prefix means the same larger cell.",
+    "Choose the length from the radius, read the cell and its eight neighbours, then filter by true distance.",
+    "A quadtree splits only where places are dense, which suits nearest-k queries but lives in memory and is slow to build.",
+    "Fixed places belong in a cached, replicated index, and moving objects belong in memory with an expiry."
+  ]
+}

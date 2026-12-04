@@ -1,0 +1,135 @@
+{
+  "id": "google-maps",
+  "title": "Design Google Maps",
+  "summary": "A map application that draws the map on a phone or in a browser, records where users are, and plans routes with an arrival time that reflects live traffic.",
+  "notesChapter": 18,
+  "scale": {
+    "readWriteRatio": 0.1,
+    "designTrafficRps": 230000,
+    "given": [
+      "1 billion daily active users.",
+      "Each navigates for about 35 minutes a week.",
+      "The client records its GPS position every second and can send positions in batches, one request every 15 seconds.",
+      "Peak traffic is about five times the average.",
+      "The most detailed zoom level takes about 50 PB of map tiles after compression, and each level out has a quarter as many tiles."
+    ],
+    "notes": [
+      "1 billion × 35 minutes = 35 billion minutes a week ÷ 7 = 5 billion navigation minutes a day.",
+      "One update a second would be 5 billion × 60 = 300 billion a day ÷ 86,400 ≈ 3.5 million updates/s.",
+      "One batched request every 15 seconds is 5 billion × 4 = 20 billion a day ÷ 86,400 ≈ 230,000 req/s, and about 1.2 million req/s at a peak of five times that.",
+      "Map tiles: 50 PB × (1 + 1/4 + 1/16 + ...) = 50 × 4/3 ≈ 67 PB for all zoom levels."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a simplified Google Maps.",
+    "difficulty": "Advanced",
+    "topics": ["Map tiles", "Routing", "Location updates"],
+    "clarify": [
+      { "ask": "How many users?", "answer": "1 billion daily active users." },
+      { "ask": "Which features matter most?", "answer": "Three: recording user location updates, navigation with an estimated arrival time, and drawing the map." },
+      { "ask": "How much do people navigate?", "answer": "Assume about 35 minutes a week per user. Peak traffic is about five times the average." },
+      { "ask": "How often does the client report its location?", "answer": "It records a GPS position every second. It may batch them and send one request every 15 seconds." },
+      { "ask": "Do we have road data, and how big is the map?", "answer": "Road data comes from several sources and is terabytes of raw data. The most detailed zoom level takes about 50 PB of map tiles after compression, and each level out has a quarter as many tiles." },
+      { "ask": "Should arrival times take traffic into account?", "answer": "Yes. Estimates should reflect current traffic." },
+      { "ask": "Which travel modes?", "answer": "Driving, walking and cycling." },
+      { "ask": "Multi-stop routes, business listings or photos?", "answer": "Out of scope." }
+    ],
+    "functional": [
+      { "text": "The client reports the user's location as they move.", "keywords": ["location update", "user's location", "user location", "gps", "position", "track"] },
+      { "text": "Navigation: a route from an origin to a destination.", "keywords": ["navigat", "route", "routing", "direction", "path"] },
+      { "text": "An estimated time of arrival that reflects current traffic.", "keywords": ["eta", "arrival", "estimated time", "travel time", "current traffic", "live traffic", "traffic conditions"] },
+      { "text": "Map rendering at any location and zoom level.", "keywords": ["render", "tile", "zoom", "display the map", "show the map", "draw the map", "view the map"] },
+      { "text": "Several travel modes: driving, walking and cycling.", "keywords": ["travel mode", "driving", "walk", "cycl", "bik", "foot"], "must": false },
+      { "text": "Rerouting when traffic on the way changes.", "keywords": ["rerout", "re-rout", "adaptive", "new route", "faster route"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Accuracy: users are never given wrong directions.", "keywords": ["accura", "correct", "wrong", "precise"] },
+      { "text": "Smooth navigation: map rendering and route updates feel fluid.", "keywords": ["smooth", "fluid", "latency", "responsive", "lag", "fast"] },
+      { "text": "Low data and battery use on the phone.", "keywords": ["battery", "data usage", "data use", "mobile data", "bandwidth", "power"] },
+      { "text": "Highly available and scalable to a billion users.", "keywords": ["availab", "scal", "billion", "uptime"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "1 billion users each navigate for about 35 minutes a week. If every client sent its GPS position once a second while navigating, about how many location updates per second would arrive on average?",
+        "unit": "million updates/s",
+        "min": 2.9,
+        "max": 4,
+        "hint": "35 billion minutes a week is 5 billion a day. Multiply by 60 for seconds, then divide by 86,400.",
+        "working": "1 billion × 35 = 35 billion minutes a week ÷ 7 = 5 billion minutes a day. 5 billion × 60 = 300 billion updates a day. 300,000,000,000 ÷ 86,400 ≈ 3.5 million updates per second (3 million if you divide by 100,000)."
+      },
+      {
+        "kind": "number",
+        "prompt": "Navigation adds up to 5 billion minutes a day. Clients batch their positions and send one request every 15 seconds. About how many requests per second on average?",
+        "unit": "req/s",
+        "min": 195000,
+        "max": 265000,
+        "hint": "One request every 15 seconds is 4 a minute. Divide the daily total by 86,400.",
+        "working": "5 billion minutes × 4 requests = 20 billion requests a day. 20,000,000,000 ÷ 86,400 ≈ 230,000 requests per second, 15 times fewer than without batching. At a peak of five times the average that is about 1.2 million."
+      },
+      {
+        "kind": "number",
+        "prompt": "The most detailed zoom level needs about 50 PB of map tiles after compression. Each level out has a quarter as many tiles. About how much storage for all zoom levels together, in petabytes?",
+        "unit": "PB",
+        "min": 57,
+        "max": 77,
+        "hint": "Add 50 + 50/4 + 50/16 and so on. The series sums to 4/3 of the first term.",
+        "working": "50 + 12.5 + 3.1 + 0.8 + ... = 50 × 4/3 ≈ 67 PB. That is far too much to keep on a device, so tiles are fetched on demand."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/locations takes a batch of latitude, longitude and timestamp tuples.", "keywords": ["location", "locs", "batch", "latitude", "gps"] },
+      { "text": "GET /v1/nav takes an origin and a destination and returns a route with its distance, duration and the path to draw.", "keywords": ["nav", "origin", "destination", "route", "direction"] },
+      { "text": "Map tiles are static files fetched by URL from a CDN, addressed by zoom level and position, for example by geohash.", "keywords": ["tile", "cdn", "geohash", "static"] }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A location service takes the batched updates and writes them to a database built for heavy writes, such as Cassandra.", "keywords": ["location service", "cassandra", "heavy write", "write-heavy", "nosql", "wide-column"], "why": "Hundreds of thousands of writes arrive every second, and an old position is soon replaced, so availability matters more than consistency." },
+        { "text": "A navigation service: geocoding turns addresses into coordinates, then a route planner calls a shortest-path service, an ETA service and a ranker.", "keywords": ["navigation service", "route planner", "routing service", "shortest path", "shortest-path", "eta service", "ranker"], "why": "Finding candidate routes, timing them with traffic and ranking them by the user's preferences are separate jobs that scale separately." },
+        { "text": "Map tiles are precomputed for every zoom level and served through a CDN.", "keywords": ["cdn", "precomput", "pre-comput", "pre-render", "prerender", "static tile", "map tile"], "why": "Tiles are the same for everyone, so building them on demand would waste servers, and a CDN serves them from close to the user." },
+        { "text": "The road network is stored as routing tiles in object storage such as S3, built by an offline pipeline and cached by the routing servers.", "keywords": ["routing tile", "graph tile", "road graph", "object stor", "s3", "offline pipeline"], "why": "The graph is read-only between rebuilds and is loaded one tile at a time, so it needs no database features." },
+        { "text": "Location updates are also streamed through Kafka to the services that work out live traffic and improve the road data.", "keywords": ["kafka", "stream", "queue", "pub/sub", "pubsub"], "must": false, "why": "Several consumers need the same updates, and none of them should slow down the write path." },
+        { "text": "A key-value store such as Redis holds the geocoding data.", "keywords": ["geocod", "redis", "key-value", "key value"], "must": false, "why": "Address lookups are read constantly and change rarely." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "The road network of the whole world is far too big to search as one graph. How does the shortest-path service find a route between two points?",
+        "points": [
+          { "text": "Roads form a graph: intersections are nodes, road segments are edges, and a variant of Dijkstra or A* searches it.", "keywords": ["graph", "dijkstra", "a*", "a-star", "a star", "nodes", "edges"] },
+          { "text": "The world is cut into routing tiles that reference their neighbours, so the search loads only the tiles between origin and destination.", "keywords": ["routing tile", "tile", "neighbo", "geohash", "partition", "subgraph", "sub-graph"] },
+          { "text": "Routing tiles exist at several levels of detail, and a long trip uses the coarse tiles that hold only main roads and motorways.", "keywords": ["hierarch", "level", "detail", "coarse", "resolution", "highway", "motorway"] },
+          { "text": "Edge weights come from live traffic, so the fastest route is not always the shortest.", "keywords": ["live traffic", "current traffic", "traffic conditions", "weight", "fastest", "travel time"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A user is halfway through a trip when an accident blocks a road ahead. How does the system notice, find the users affected, and reroute them?",
+        "points": [
+          { "text": "Live traffic comes from the stream of location updates, which shows speeds dropping on a road.", "keywords": ["location update", "stream", "kafka", "speed", "live traffic", "traffic data"] },
+          { "text": "For each user who is navigating, the server keeps the routing tiles their route passes through, so it can find everyone affected by an incident in one tile.", "keywords": ["routing tile", "tile", "navigating", "active", "affected", "which users"] },
+          { "text": "The new route or arrival time is pushed to the client over a WebSocket, because mobile push notifications carry too little data.", "keywords": ["websocket", "web socket", "sse", "server-sent", "push", "long poll"] },
+          { "text": "Storing only the current tile and its parent tiles at coarser levels, up to one that contains the destination, keeps the record small and the check quick.", "keywords": ["parent", "coarse", "contain", "hierarch", "super"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "At rush hour the location database cannot keep up with the writes. What happens to location updates and to navigation?",
+        "points": [
+          { "text": "The client keeps buffering positions and sends them later, and a queue in front of the database absorbs the burst.", "keywords": ["buffer", "queue", "kafka", "retry", "batch", "backlog"] },
+          { "text": "Navigation keeps working, because losing or delaying some updates is acceptable: a newer position soon replaces an old one.", "keywords": ["acceptable", "keeps working", "stale", "tolera", "drop", "losing", "lose"] },
+          { "text": "Adding nodes lets the database scale out, since updates are partitioned by user ID.", "keywords": ["scale out", "add nodes", "adding nodes", "more nodes", "horizontal", "partition", "shard"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The CDN that serves map tiles goes down in one region. What do users there see, and how do you limit the damage?",
+        "points": [
+          { "text": "Tiles already on the device still work, so the client caches tiles and fetches the ones along the route ahead of time.", "keywords": ["cache", "prefetch", "pre-fetch", "offline", "on the device", "already downloaded", "ahead of time"] },
+          { "text": "Tile requests fall back to a second CDN or to the origin object storage.", "keywords": ["origin", "fall back", "fallback", "failover", "second cdn", "another cdn", "multi-cdn", "object stor"] },
+          { "text": "Routing and arrival times do not depend on the CDN, so turn-by-turn directions continue.", "keywords": ["turn-by-turn", "turn by turn", "independent", "do not depend", "does not depend", "still navigate"], "must": false }
+        ]
+      }
+    ]
+  }
+}

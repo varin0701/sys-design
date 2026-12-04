@@ -1,0 +1,189 @@
+{
+  "id": "load-balancing",
+  "track": "patterns",
+  "group": "Serving traffic",
+  "order": 1,
+  "title": "Load balancing and stateless servers",
+  "summary": "Put several identical servers behind one address, so traffic is shared between them and the loss of one goes unnoticed.",
+  "minutes": 13,
+  "notesChapters": [1],
+  "usedIn": ["url-shortener", "news-feed", "chat-system", "proximity-service"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "One server can only do so much work. In the simulator an app server handles 1,000 requests a second. Send it 1,200 and it cannot serve the extra 200. One request in six fails, and the rest are slow because the server is saturated.",
+        "There are two ways to get more capacity. Vertical scaling means a bigger machine: more processor cores, more memory. It needs no change to the design. But there is a largest machine you can buy, the price climbs faster than the power, and it is still one machine. When it restarts, the service is down.",
+        "Horizontal scaling means more machines of an ordinary size, sharing the work. It has no hard ceiling and it survives the loss of a machine. It needs something in front to share the requests out. That is the load balancer."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "One app server is sent 1,200 requests a second and can serve 1,000. One request in six fails.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "app1", "type": "appServer" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "app1"],
+          ["app1", "db"]
+        ],
+        "trafficRps": 1200
+      }
+    },
+    {
+      "heading": "What a load balancer does",
+      "paragraphs": [
+        "A load balancer accepts every incoming request and passes each one to one of a pool of identical app servers. Clients only ever know the load balancer's address. The app servers sit on a private network behind it, so they can be added and removed without clients noticing.",
+        "Passing a request along is far less work than answering it, so one load balancer can front many servers. Nginx and HAProxy are common ones you run yourself. Cloud providers sell managed ones, such as AWS Elastic Load Balancing.",
+        "With three servers behind it, the same 1,200 requests a second become 400 each. Every server is at 40% and nothing fails."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same traffic shared between three servers by a load balancer. Each takes 400 requests a second and nothing fails.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"]
+        ],
+        "trafficRps": 1200
+      }
+    },
+    {
+      "heading": "Health checks: surviving a dead server",
+      "paragraphs": [
+        "Servers crash, hang, and are replaced during deployments. The load balancer finds out through health checks. Every few seconds it sends each server a small request, often to a path such as /health. A server that fails several checks in a row is taken out of the pool, and put back once it passes again.",
+        "Detection is not instant. With a check every 5 seconds and three failures needed, a dead server can keep receiving its share of traffic for up to 15 seconds, and those requests fail. Shorter intervals find failures sooner, but risk removing a server that was only briefly slow.",
+        "Once the dead server is out, its load moves to the survivors. Two servers now carry 600 requests a second each, which is 60%: busier, and still healthy."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "Server 2 has died. The load balancer has stopped sending to it, and the other two carry 600 requests a second each. Nothing fails.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"]
+        ],
+        "trafficRps": 1200,
+        "killed": ["app2"]
+      }
+    },
+    {
+      "heading": "How it chooses a server",
+      "paragraphs": [
+        "The rule for choosing is the balancing algorithm. Round robin takes each server in turn. Least connections picks the server with the fewest requests in progress. Hashing runs the client address or a key through a hash function, so the same client always reaches the same server. Start with round robin, and move on only when you can say what is uneven about your traffic.",
+        "Hashing with a plain remainder has a weakness: when a server is added or removed, almost every client is sent somewhere new. Consistent hashing, which has its own lesson, avoids that."
+      ],
+      "table": {
+        "columns": ["Algorithm", "How it chooses", "Fits", "Costs"],
+        "rows": [
+          ["Round robin", "Each server in turn", "Similar servers and short, similar requests", "Ignores how busy each server is"],
+          ["Weighted round robin", "In turn, with larger servers chosen more often", "Machines of different sizes", "Someone has to set the weights"],
+          ["Least connections", "The server with the fewest requests in progress", "Requests of very different lengths, or long-lived connections", "The balancer must count open connections"],
+          ["Hashing", "A hash of the client address or a key", "The same client or key must reach the same server", "Uneven when a few keys are very busy"]
+        ]
+      }
+    },
+    {
+      "heading": "Layer 4 versus layer 7",
+      "paragraphs": [
+        "The names come from the numbered layers of the networking model. A layer 4 load balancer works at the transport layer. It sees IP addresses and port numbers, and forwards TCP connections without reading what is inside them. It is fast and cheap for each connection, and it knows nothing about URLs or cookies.",
+        "A layer 7 load balancer understands HTTP. It can send /api to one pool of servers and /images to another, decrypt HTTPS so the app servers do not have to, and retry a failed request on a different server. That costs more processing for each request.",
+        "For a website or an API, layer 7 is the usual choice. Layer 4 suits traffic that is not HTTP, and very large numbers of connections."
+      ]
+    },
+    {
+      "heading": "Why the servers must be stateless",
+      "paragraphs": [
+        "Sharing requests out only works if any server can answer any request. That breaks when a server keeps something in its own memory that a later request needs. The usual culprit is session state: the record that says this user is logged in, or what is in their basket.",
+        "If a user logs in on server 1 and their next request lands on server 2, server 2 has never heard of them. One patch is sticky sessions, where the load balancer always sends a user to the same server. It works until that server dies and takes its sessions with it, and busy users stay pinned to one server, so load no longer spreads evenly.",
+        "The better fix is to make the servers stateless, meaning they keep nothing between requests. Session state moves to a store that every server can reach, such as Redis, or into a signed token that the client sends with each request. Any server can then be added, removed or replaced at any moment."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Stateless servers. The session lives in a shared store, so it does not matter which server the load balancer picks.",
+        "nodes": [
+          { "id": "lb", "label": "Load balancer", "column": 0 },
+          { "id": "s1", "label": "App server 1", "column": 1, "note": "Nothing kept in memory" },
+          { "id": "s2", "label": "App server 2", "column": 1, "note": "Nothing kept in memory" },
+          { "id": "s3", "label": "App server 3", "column": 1, "note": "Nothing kept in memory" },
+          { "id": "store", "label": "Session store", "column": 2, "note": "Shared, such as Redis" }
+        ],
+        "edges": [
+          { "from": "lb", "to": "s1" },
+          { "from": "lb", "to": "s2", "label": "any request" },
+          { "from": "lb", "to": "s3" },
+          { "from": "s1", "to": "store" },
+          { "from": "s2", "to": "store", "label": "look up session" },
+          { "from": "s3", "to": "store" }
+        ]
+      }
+    },
+    {
+      "heading": "How many servers: headroom and N+1",
+      "paragraphs": [
+        "Do not size the pool so that servers run at 100%. Response times climb steeply as a server nears its limit, and traffic has spikes. A common target is 60 to 70% at peak. The unused part is called headroom.",
+        "Then add one more server, so the pool still meets its target with one missing. This is called N+1: N servers to carry the load, plus one for the failure or deployment that is certain to happen sooner or later."
+      ],
+      "example": {
+        "title": "Sizing the pool for 1,200 requests a second",
+        "lines": [
+          "Peak traffic is 1,200 requests a second. One server handles 1,000.",
+          "Target 60%, which is 600 a second per server. 1,200 ÷ 600 = 2 servers.",
+          "With exactly 2, losing one puts all 1,200 on the survivor. That is 120% of its capacity, and one request in six fails.",
+          "Add one for N+1: 3 servers at 400 each, or 40%.",
+          "Lose one: 2 servers at 600 each, or 60%. Still on target."
+        ]
+      }
+    },
+    {
+      "heading": "The load balancer can fail too",
+      "paragraphs": [
+        "Every request passes through the load balancer. If there is only one, it is a single point of failure: one component whose loss takes down everything. The answer is to run two. In an active-passive pair, a standby watches the active one and takes over its address within seconds if it stops responding. Managed cloud load balancers do this for you.",
+        "Health checks can mislead. A check that only confirms the process is running passes while the server returns errors to users, so the check should exercise something real.",
+        "A pool without headroom fails in a chain. One server dies, the survivors are pushed past their limit, they fail their checks too, and the whole pool goes down. This is a cascading failure, and headroom is the defence."
+      ]
+    },
+    {
+      "heading": "What it does not fix",
+      "paragraphs": [
+        "A load balancer scales the stateless tier only. Every app server still talks to the same database, so adding servers moves the bottleneck there. At 1,200 requests a second the database in the figures is at 60%. Double the traffic and it is the database that fails, however many app servers you add. Caching, replication and sharding are the tools for that.",
+        "Capacity is also not the only reason to have one. If a single server at 30% load would cope, you still want two behind a load balancer, so that one can fail. Say which reason you have."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "One app server handles about 1,000 requests a second and peak is 1,200, so I'll run three stateless servers behind a layer 7 load balancer: two to carry the load at 60% and one spare so we survive a failure. Sessions go in Redis so any server can take any request, and the load balancer itself runs as a redundant pair.",
+    "mid": "You put a load balancer in front of several app servers, explain that it shares requests out and uses health checks to stop sending to failed servers, and say the servers are stateless with sessions in a shared store.",
+    "senior": "You size the pool with numbers: peak traffic, a target utilisation, and N+1. You pick an algorithm and a layer for a stated reason. You cover how quickly a dead server is detected and what happens to requests in the gap, make the load balancer itself redundant, and point out that the bottleneck has now moved to the database.",
+    "mistakes": [
+      "Drawing a single load balancer and calling the system highly available.",
+      "Keeping login sessions in server memory, so users are logged out whenever a request reaches a different server.",
+      "Sizing the pool to run at full capacity, so that one failed server overloads all the others.",
+      "Adding app servers to fix a slow system when the database is the part that is overloaded."
+    ]
+  },
+  "recap": [
+    "Horizontal scaling adds ordinary servers behind a load balancer, and vertical scaling buys a bigger one with a ceiling and no redundancy.",
+    "Health checks take a dead server out of the pool, after a detection gap of several seconds.",
+    "Servers must be stateless: session state lives in a shared store or a client token, never in one server's memory.",
+    "Size for 60 to 70% at peak plus one spare server, so a failure does not start a cascade.",
+    "Run the load balancer as a redundant pair, and expect the bottleneck to move to the database."
+  ]
+}

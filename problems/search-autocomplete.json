@@ -1,0 +1,135 @@
+{
+  "id": "search-autocomplete",
+  "title": "Design Search Autocomplete",
+  "summary": "The suggestion list under a search box: as the user types, it offers the most popular past queries that begin with what has been typed so far.",
+  "notesChapter": 13,
+  "scale": {
+    "readWriteRatio": 20,
+    "designTrafficRps": 46000,
+    "given": [
+      "10 million daily active users.",
+      "Each runs about 10 searches a day.",
+      "A query is about 20 characters (20 bytes), and the client asks for suggestions after every character.",
+      "Peak traffic is about twice the average.",
+      "About 20% of each day's queries are new."
+    ],
+    "notes": [
+      "10 million × 10 searches × 20 requests per search = 2 billion requests a day ÷ 86,400 ≈ 23,000 req/s.",
+      "At twice the average the peak is about 46,000 req/s. Rounding the average up to 24,000 gives the 48,000 often quoted.",
+      "10 million × 10 × 20 bytes = 2 GB of query text a day; 20% of it is new, so about 0.4 GB of new data a day."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a search autocomplete system, like the suggestions under a search box.",
+    "difficulty": "Core",
+    "topics": ["Tries", "Caching", "Batch aggregation", "Sharding"],
+    "clarify": [
+      { "ask": "Do suggestions match only the start of a query, or the middle too?", "answer": "Only the start. We match on the prefix the user has typed." },
+      { "ask": "How many suggestions do we return?", "answer": "Up to 5." },
+      { "ask": "How do we choose which 5?", "answer": "By popularity: how often each query has been searched in the past." },
+      { "ask": "Do we need spell check or auto-correct?", "answer": "No." },
+      { "ask": "Which languages and characters?", "answer": "English, lower-case letters only. Other languages are a follow-up if time allows." },
+      { "ask": "How many users, and how much do they search?", "answer": "10 million daily active users, about 10 searches each a day. A query is about 20 characters, one byte each, and the client sends a request after every character. Peak traffic is about twice the average." },
+      { "ask": "How quickly must suggestions come back?", "answer": "Within about 100 ms, or the list lags behind the typing." },
+      { "ask": "How fresh must the suggestions be?", "answer": "About 20% of each day's queries are new, but suggestions may lag by up to a week. Real-time trends are out of scope." }
+    ],
+    "functional": [
+      { "text": "As the user types, return suggestions that begin with the prefix typed so far.", "keywords": ["prefix", "begin with", "start with", "starts with", "as the user types", "as they type", "suggest", "typeahead"] },
+      { "text": "Return at most 5 suggestions, ranked by how often each query has been searched.", "keywords": ["popular", "frequen", "rank", "top 5", "top five", "top-k", "top k", "how often"] },
+      { "text": "Record the queries people search, so the popularity counts can be refreshed.", "keywords": ["record", "log", "collect", "gather", "refresh", "histor", "analytic"], "must": false },
+      { "text": "Unwanted suggestions, such as hateful or dangerous ones, can be removed.", "keywords": ["filter", "remove", "block", "hate", "offensive", "harmful", "inappropriate"], "must": false },
+      { "text": "No spell check, and lower-case English only.", "keywords": ["spell", "lower-case", "lowercase", "lower case", "english", "auto-correct", "autocorrect"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Fast: suggestions come back within about 100 ms.", "keywords": ["latency", "fast", "100 ms", "100ms", "millisecond", "quick", "respons"] },
+      { "text": "Highly available: suggestions keep coming when servers fail.", "keywords": ["availab", "uptime", "fault", "redundan"] },
+      { "text": "Scales to tens of thousands of requests a second at the peak.", "keywords": ["scal", "10 million", "10m", "peak", "qps", "traffic"] },
+      { "text": "Relevant: suggestions match the prefix and are sorted by popularity.", "keywords": ["relevan", "sorted", "popular", "rank"], "must": false },
+      { "text": "Suggestions may be slightly stale, because counts are refreshed in batches.", "keywords": ["stale", "eventual", "batch", "weekly", "fresh", "not real-time", "not real time"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "10 million users each run 10 searches a day, and each search sends about 20 requests, one per character typed. About how many requests per second on average?",
+        "unit": "req/s",
+        "min": 20000,
+        "max": 27000,
+        "hint": "10 million × 10 × 20 is 2 billion requests a day. Divide by 86,400 seconds.",
+        "working": "10,000,000 × 10 × 20 = 2 billion requests a day. 2,000,000,000 ÷ 86,400 ≈ 23,000 requests per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "The average is about 23,000 requests a second and the peak is twice the average. About how many requests per second at the peak?",
+        "unit": "req/s",
+        "min": 40000,
+        "max": 54000,
+        "hint": "Double the average.",
+        "working": "23,000 × 2 ≈ 46,000 requests per second. If you rounded the average up to 24,000 you get 48,000, which is also fine."
+      },
+      {
+        "kind": "number",
+        "prompt": "There are 100 million queries a day (10 million users × 10), each about 20 bytes, and 20% of them are new. About how much new query data per day, in gigabytes?",
+        "unit": "GB",
+        "min": 0.34,
+        "max": 0.46,
+        "hint": "100 million × 20 bytes is 2 GB. Take 20% of that.",
+        "working": "100,000,000 × 20 bytes = 2 billion bytes = 2 GB of query text a day. 20% of 2 GB = 0.4 GB of new data a day."
+      }
+    ],
+    "api": [
+      { "text": "A GET endpoint that takes the prefix typed so far, for example GET /v1/suggestions?q=tw.", "keywords": ["get", "prefix", "suggest", "complet", "q=", "typeahead"] },
+      { "text": "The response is a JSON list of up to 5 queries, most popular first.", "keywords": ["list", "array", "json", "sorted", "most popular", "top 5", "top five"] },
+      { "text": "Responses carry cache headers, so the browser can reuse the result for a prefix it has already asked about.", "keywords": ["cache", "max-age", "header"], "must": false },
+      { "text": "Completed searches are logged for the popularity counts by the search service, not by this endpoint.", "keywords": ["log", "analytic", "record"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A query service: stateless servers behind a load balancer that take a prefix and return its suggestions.", "keywords": ["query service", "query server", "api server", "load balancer", "stateless"], "why": "Serving suggestions is kept apart from gathering data, so the read path can be scaled and kept fast independently." },
+        { "text": "A trie (prefix tree) holds the queries, with the top 5 stored at each node.", "keywords": ["trie", "prefix tree", "prefix-tree"], "why": "Finding a prefix becomes a short walk down the tree, not a scan of every query." },
+        { "text": "A trie cache keeps the trie in memory, in front of a trie database (a key-value or document store) that holds the durable copy.", "keywords": ["trie cache", "in memory", "in-memory", "redis", "key-value", "key value", "document store", "mongodb"], "why": "Only memory is fast enough for a 100 ms budget on every keystroke; the database is what the cache is loaded from." },
+        { "text": "A data gathering pipeline: searches are appended to analytics logs, and aggregators turn the logs into a table of query frequencies.", "keywords": ["log", "aggregat", "analytic", "data gathering", "frequency table", "kafka", "batch"], "why": "Updating the trie on every search would be far too many writes, and the top suggestions change slowly anyway." },
+        { "text": "Workers rebuild the trie from the frequency table about once a week and store it in the trie database.", "keywords": ["worker", "rebuild", "weekly", "once a week", "offline", "periodic", "schedul"], "must": false, "why": "The trie is built away from the serving path, so a rebuild never slows a lookup." },
+        { "text": "Browser caching of responses, and a filter layer that strips blocked suggestions before they are returned.", "keywords": ["browser cach", "client cach", "filter", "max-age", "blocklist"], "must": false, "why": "Repeat prefixes never reach the servers, and a harmful suggestion can be hidden at once without waiting for a rebuild." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "With a plain trie, finding the top 5 for a prefix means visiting every query below that prefix and sorting them. How do you make the lookup fast enough?",
+        "points": [
+          { "text": "Store the top 5 queries at every node, so a lookup finds the prefix node and reads its list.", "keywords": ["every node", "each node", "at the node", "store the top", "cache the top", "precompute", "pre-compute"] },
+          { "text": "Cap the prefix length, say at 50 characters, so reaching the prefix node takes a small fixed number of steps.", "keywords": ["cap", "limit", "max length", "maximum length", "50 char", "prefix length"] },
+          { "text": "The price is memory: every node carries its own list, trading space for time.", "keywords": ["memory", "space", "trade"] },
+          { "text": "Each prefix can also be a key in a key-value store, mapping straight to its suggestions.", "keywords": ["key-value", "key value", "hash table", "hash map", "hashmap"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Searches arrive all day. How do their counts get into the trie without slowing lookups down?",
+        "points": [
+          { "text": "Do not update the trie on every search: append searches to logs and aggregate the counts offline.", "keywords": ["log", "aggregat", "offline", "batch", "async"] },
+          { "text": "Rebuild the trie on a schedule (weekly is enough here) and replace the old one.", "keywords": ["rebuild", "weekly", "once a week", "schedul", "periodic", "replace", "swap", "snapshot"] },
+          { "text": "Where trends matter, as on Twitter, aggregate over shorter windows or give recent searches more weight.", "keywords": ["trend", "shorter", "recent", "real-time", "real time", "weight", "hourly", "stream"], "must": false },
+          { "text": "Logs can be sampled, because only relative popularity matters.", "keywords": ["sampl", "one in every", "1 in every", "subset"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A trie cache server dies. What happens to suggestions?",
+        "points": [
+          { "text": "Each part of the trie is held on several replicas, so another copy answers.", "keywords": ["replica", "redundan", "failover", "another copy", "standby"] },
+          { "text": "A replacement is loaded from the snapshot in the trie database, not rebuilt from the logs.", "keywords": ["snapshot", "trie database", "trie db", "reload", "loaded from", "restore", "warm"] },
+          { "text": "If suggestions are slow or missing, the search box still works without them.", "keywords": ["degrad", "without them", "without suggestions", "still works", "still search", "optional", "timeout"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The trie is sharded by first letter, and the shard for 's' is overloaded while the one for 'x' sits idle. What do you do?",
+        "points": [
+          { "text": "Splitting by letter is uneven, so split by how much data and traffic each prefix range has had in the past.", "keywords": ["uneven", "skew", "hot", "histor", "imbalanc", "distribution", "by load"] },
+          { "text": "A shard map manager records which prefix range lives on which server, and a busy range is split further, for example by second letter.", "keywords": ["shard map", "map manager", "split", "second letter", "second character", "rebalanc", "routing table", "lookup table"] },
+          { "text": "Rare letters can share one shard, for example 'u' to 'z' together.", "keywords": ["share one shard", "share a shard", "combine", "merge", "group", "together"], "must": false }
+        ]
+      }
+    ]
+  }
+}

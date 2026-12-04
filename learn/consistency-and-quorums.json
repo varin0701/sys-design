@@ -1,0 +1,160 @@
+{
+  "id": "consistency-and-quorums",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 11,
+  "title": "Consistency, CAP and quorums",
+  "summary": "When data lives on several machines, decide what readers are promised while the copies are catching up with each other.",
+  "minutes": 14,
+  "notesChapters": [6],
+  "usedIn": ["key-value-store", "hotel-reservation", "digital-wallet", "payment-system", "object-storage"],
+  "sections": [
+    {
+      "heading": "The problem: more than one copy",
+      "paragraphs": [
+        "A database on one machine has one copy of every value, so every reader sees the same thing. But that machine can fail, and it can only serve so many reads. Real systems therefore replicate: they keep copies of the data, called replicas, on several machines.",
+        "Copying takes time. A write lands on one replica first and reaches the others a little later, usually within milliseconds, sometimes much longer when a machine or a network link is struggling. In that gap, two people reading the same item from different replicas can get different answers.",
+        "A consistency model is the promise a system makes about that gap. The choice decides what users can see, how fast writes are, and whether the system keeps working when its machines cannot reach each other."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A read that reaches replica C before the copy does returns the old name. A consistency model is a promise about this gap.",
+        "nodes": [
+          { "id": "writer", "label": "Writer", "column": 0, "note": "Changes name to Sam" },
+          { "id": "a", "label": "Replica A", "column": 1, "note": "name = Sam" },
+          { "id": "b", "label": "Replica B", "column": 2, "note": "name = Sam" },
+          { "id": "c", "label": "Replica C", "column": 2, "note": "name = Sandy (old)" },
+          { "id": "reader", "label": "Reader", "column": 3, "note": "Is told Sandy" }
+        ],
+        "edges": [
+          { "from": "writer", "to": "a", "label": "1. write" },
+          { "from": "a", "to": "b", "label": "2. copied" },
+          { "from": "a", "to": "c", "label": "3. not yet arrived" },
+          { "from": "reader", "to": "c", "label": "4. read" }
+        ]
+      }
+    },
+    {
+      "heading": "Strong and eventual consistency",
+      "paragraphs": [
+        "Strong consistency means that once a write has been confirmed, every later read returns that value or a newer one, whichever replica answers. The system behaves as if there were one copy. To keep that promise it must get each write onto enough replicas before confirming it, which makes writes slower, and it must refuse requests when it cannot.",
+        "Eventual consistency means that replicas may disagree for a while, and will settle on the same value once writes stop arriving. A read may return a stale value, meaning one that has since been replaced. In exchange, any replica can answer at once, so the system is fast and stays up through failures.",
+        "Both are already familiar. With one primary database and read replicas, a read from the primary is strongly consistent, and a read from a replica is eventually consistent because the replica lags slightly. A common middle ground is read-your-own-writes: the person who made a change is served from the primary for a short while, so they at least see their own edit."
+      ]
+    },
+    {
+      "heading": "The CAP theorem",
+      "paragraphs": [
+        "The CAP theorem names three properties. Consistency: every read sees the latest confirmed write. Availability: every request to a working machine gets a real answer, not an error. Partition tolerance: the system keeps operating when the network between its machines drops messages.",
+        "A partition is a network fault that splits the machines into groups that cannot talk to each other. Partitions are not a design choice. Cables are cut, switches fail and configuration goes wrong, so any system on more than one machine has to tolerate them. That leaves a choice between the other two, and it only has to be made while a partition lasts.",
+        "Suppose replica C is cut off from A and B, and a request reaches C. It can refuse, because it may be out of date. That keeps consistency and gives up availability, and is called CP. Or it can answer with what it has, and accept writes that A and B cannot see. That keeps availability and gives up consistency, and is called AP.",
+        "ZooKeeper, etcd and HBase choose CP. Cassandra and DynamoDB lean towards AP by default. A CA system would need a network that never fails, so it is not an option for data spread across machines."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "During a partition, replica C cannot learn about new writes. A CP system has C refuse client 2. An AP system has C answer, possibly with stale data.",
+        "nodes": [
+          { "id": "c1", "label": "Client 1", "column": 0 },
+          { "id": "a", "label": "Replica A", "column": 1, "note": "Has the new write" },
+          { "id": "b", "label": "Replica B", "column": 1, "note": "Has the new write" },
+          { "id": "c", "label": "Replica C", "column": 2, "note": "Cut off from A and B" },
+          { "id": "c2", "label": "Client 2", "column": 3 }
+        ],
+        "edges": [
+          { "from": "c1", "to": "a", "label": "write" },
+          { "from": "a", "to": "b", "label": "copied" },
+          { "from": "a", "to": "c", "label": "blocked" },
+          { "from": "c2", "to": "c", "label": "read or write" }
+        ]
+      }
+    },
+    {
+      "heading": "Quorums: N, W and R",
+      "paragraphs": [
+        "Stores modelled on Amazon's Dynamo, such as Cassandra and Riak, let you tune consistency with three numbers. N is how many replicas hold each item. W is how many of them must confirm a write before the client is told it succeeded. R is how many must reply to a read before the client gets an answer. A group large enough to act is called a quorum.",
+        "In Dynamo's design each request is sent to all N replicas, and W and R only set how many replies are waited for. Every value carries a version, and a read returns the newest version among the replies it collected.",
+        "The rule to remember is W + R > N. When it holds, the replicas that confirmed the latest write and the replicas that answer any read must have at least one member in common, so every read includes at least one up-to-date copy."
+      ],
+      "example": {
+        "title": "N = 3, and a write of version 2 over version 1",
+        "lines": [
+          "W = 2, R = 2. The write is confirmed by A and B. C still holds version 1.",
+          "A read waits for any two replicas: A and B, A and C, or B and C.",
+          "Every one of those pairs contains A or B, so every read finds version 2 and returns it.",
+          "W + R = 4, which is more than N = 3. The overlap is guaranteed.",
+          "Now W = 1, R = 1. The write is confirmed by A alone. A read answered by C returns version 1.",
+          "W + R = 2, which is not more than 3. Reads can be stale."
+        ]
+      }
+    },
+    {
+      "heading": "Choosing W and R",
+      "paragraphs": [
+        "W and R trade speed and fault tolerance against consistency. A write succeeds as long as no more than N - W replicas are down, and a read as long as no more than N - R are. Higher numbers mean waiting for slower replicas and failing sooner.",
+        "This is the CAP choice written as numbers. W = 2, R = 2 refuses requests when two replicas are unreachable, which is the CP side. W = 1, R = 1 keeps answering from any single replica, which is the AP side."
+      ],
+      "table": {
+        "columns": ["Setting, N = 3", "What you get", "What it costs"],
+        "rows": [
+          ["W = 2, R = 2", "Up-to-date reads, and both reads and writes survive one replica down", "Every request waits for two replicas"],
+          ["W = 3, R = 1", "Up-to-date reads that are fast", "One replica down blocks every write"],
+          ["W = 1, R = 3", "Up-to-date reads, and fast writes", "One replica down blocks every read"],
+          ["W = 1, R = 1", "The fastest, and survives two replicas down", "No overlap, so reads may be stale"]
+        ]
+      }
+    },
+    {
+      "heading": "Conflicts and how they are resolved",
+      "paragraphs": [
+        "Quorums do not stop two clients writing the same item at the same moment through different replicas, and an AP system accepts writes on both sides of a partition. Either way, replicas end up holding different values and the system has to settle on one.",
+        "Last write wins attaches a timestamp to each write and keeps the highest. It is simple, and it is what Cassandra does. The cost is that the losing write is silently discarded, and because clocks on different machines disagree, the write that loses is not always the earlier one.",
+        "Vector clocks avoid the guess. Each value carries a counter for every server that has written it, such as [A:2, B:1]. If every counter in one version is at least as high as in another, the first replaced the second. If each is ahead on some counter, they were written independently, so the store keeps both and the application merges them. Dynamo merged shopping carts this way. The costs are more work for the client and clocks that keep growing."
+      ],
+      "example": {
+        "title": "Vector clocks on one item",
+        "lines": [
+          "Written through server A: [A:1].",
+          "Updated through A again: [A:2]. Every counter is at least as high, so it replaces [A:1].",
+          "Two clients read [A:2] and update at the same time, one through B and one through C: [A:2, B:1] and [A:2, C:1].",
+          "Each is ahead of the other on one counter, so neither replaces the other. This is a conflict.",
+          "A client reads both, merges them and writes through A: [A:3, B:1, C:1], which replaces both."
+        ]
+      }
+    },
+    {
+      "heading": "How to tell which a product needs",
+      "paragraphs": [
+        "Consider what happens when someone acts on a stale value. If the result is a small oddity that corrects itself, eventual consistency is fine, and it buys speed and uptime. If the result cannot be undone, or breaks a rule the business depends on, pay for strong consistency.",
+        "Most products are a mixture, so decide feature by feature. A shop can serve its catalogue with eventual consistency and check stock at checkout with strong consistency. Saying where each applies, and why, is what an interviewer is listening for."
+      ],
+      "table": {
+        "columns": ["Data", "If a read is stale", "Choose"],
+        "rows": [
+          ["Like count, view count", "The number is briefly too low", "Eventual"],
+          ["News feed, profile photo", "An old version shows for a moment", "Eventual"],
+          ["Account balance, payment", "The same money is spent twice", "Strong"],
+          ["The last hotel room or seat", "Two people book the same one", "Strong"],
+          ["Username, lock, choice of leader", "Two owners of one thing", "Strong"]
+        ]
+      }
+    }
+  ],
+  "interview": {
+    "say": "A room must never be sold twice, so the reservation data needs strong consistency, and I accept that it will refuse writes during a partition. Search results and reviews can be eventually consistent, so I'll serve those from replicas. If we used a Dynamo-style store I'd set N = 3, W = 2 and R = 2, so reads overlap the latest write and one replica can be down.",
+    "mid": "You can define strong and eventual consistency, state the CAP theorem correctly, and say which one a given feature needs.",
+    "senior": "You explain that partition tolerance is not optional, so the real choice is what to do during a partition, and that the rest of the time the trade is consistency against latency. You use N, W and R with numbers, show why W + R > N gives overlap and what each setting tolerates. You say how concurrent writes are resolved and what last write wins throws away.",
+    "mistakes": [
+      "Describing CAP as picking any two of three, as if giving up partition tolerance were possible.",
+      "Calling the whole system strongly or eventually consistent, when different features need different answers.",
+      "Quoting W + R > N without being able to say why it works or what it costs when a replica is down.",
+      "Assuming timestamps taken on different machines can be compared safely."
+    ]
+  },
+  "recap": [
+    "Replicas take time to agree, and a consistency model is the promise made about that gap.",
+    "Strong consistency behaves like one copy and costs latency and availability, while eventual consistency is fast and always up but can return stale data.",
+    "Partitions will happen, so CAP is a choice between consistency and availability while one lasts.",
+    "With N replicas, W + R > N makes every read overlap the latest write, and N = 3, W = 2, R = 2 is the usual setting.",
+    "Choose per feature, by what a stale read would cost."
+  ]
+}

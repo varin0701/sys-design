@@ -1,0 +1,136 @@
+{
+  "id": "hotel-reservation",
+  "title": "Design a Hotel Reservation System",
+  "summary": "A booking site for a hotel chain: customers look at hotels and rooms, reserve a room type for a range of dates, and pay when they book.",
+  "notesChapter": 22,
+  "scale": {
+    "readWriteRatio": 100,
+    "designTrafficRps": 330,
+    "given": [
+      "5,000 hotels with 1 million rooms in total.",
+      "About 70% of rooms are occupied, and the average stay is 3 days.",
+      "About 10% of visitors to a detail page go on to the booking page, and about 10% of those complete a reservation.",
+      "About 20 room types per hotel, bookable up to 2 years ahead.",
+      "Overbooking by 10% is allowed."
+    ],
+    "notes": [
+      "1 million rooms × 70% ÷ 3 days ≈ 233,000 reservations a day ÷ 86,400 ≈ 2.7, call it 3 reservations/s.",
+      "3 reservations/s ÷ 10% = 30 booking page views/s ÷ 10% = 300 detail page views/s.",
+      "5,000 hotels × 20 room types × 730 days = 73 million inventory rows, which one database server can hold."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a hotel reservation system for a hotel chain.",
+    "difficulty": "Advanced",
+    "topics": ["Concurrency", "Transactions", "Inventory data model"],
+    "clarify": [
+      { "ask": "What is the scale?", "answer": "A hotel chain with 5,000 hotels and 1 million rooms in total." },
+      { "ask": "When do customers pay, and can they cancel?", "answer": "They pay in full when they reserve. Yes, they can cancel." },
+      { "ask": "How do customers book?", "answer": "Through the website or the app only. No phone bookings." },
+      { "ask": "Is overbooking allowed?", "answer": "Yes, by 10%. The hotel sells more rooms than it has, expecting some cancellations." },
+      { "ask": "Do prices change?", "answer": "Yes. Assume the price of a room changes every day." },
+      { "ask": "How full are the hotels, and how long do guests stay?", "answer": "About 70% of rooms are occupied, and the average stay is 3 days." },
+      { "ask": "How much browsing is there for each booking?", "answer": "About 10% of visitors to a hotel's detail page go on to the booking page, and about 10% of those complete a reservation." },
+      { "ask": "How many room types are there, and how far ahead can people book?", "answer": "About 20 room types per hotel. Inventory is kept for 2 years ahead." }
+    ],
+    "functional": [
+      { "text": "View a hotel's page and the details of its rooms.", "keywords": ["view", "browse", "hotel page", "hotel info", "room detail", "details"] },
+      { "text": "Reserve a room for a range of dates, paying in full at the time.", "keywords": ["reserv", "booking", "book a room", "book rooms", "make a booking"] },
+      { "text": "Overbooking: sell up to 10% more rooms than exist.", "keywords": ["overbook", "over-book", "oversell", "110%", "10% more"] },
+      { "text": "Cancel a reservation.", "keywords": ["cancel", "cancellation", "refund"], "must": false },
+      { "text": "An admin panel for staff to add and change hotels and rooms.", "keywords": ["admin", "staff", "back office", "internal tool", "manage hotels", "operations"], "must": false },
+      { "text": "Room prices that change by date.", "keywords": ["price", "pricing", "rate", "dynamic"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "High concurrency: in peak season many customers may try to book the same rooms at once, and none may be double booked.", "keywords": ["concurren", "double book", "double-book", "race", "same room", "at once", "simultaneous"] },
+      { "text": "Moderate latency: quick pages, and a few seconds to confirm a reservation is acceptable.", "keywords": ["latency", "few seconds", "response time", "quick", "fast"] },
+      { "text": "Consistent: reservations, inventory and payments must agree, so ACID transactions matter.", "keywords": ["consisten", "acid", "transaction", "integrity", "correct"] },
+      { "text": "Highly available.", "keywords": ["availab", "uptime", "fault", "replica"], "must": false },
+      { "text": "Read-heavy, and able to scale for traffic surges.", "keywords": ["read-heavy", "read heavy", "surge", "spike", "scal"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "There are 1 million rooms, 70% are occupied, and the average stay is 3 days. About how many reservations are made per day?",
+        "unit": "reservations/day",
+        "min": 200000,
+        "max": 270000,
+        "hint": "700,000 rooms are occupied, and each occupied room turns over once every 3 days.",
+        "working": "1,000,000 × 0.7 = 700,000 occupied rooms. 700,000 ÷ 3 ≈ 233,000 reservations a day. Over 86,400 seconds that is about 2.7 a second, call it 3."
+      },
+      {
+        "kind": "number",
+        "prompt": "That is about 3 reservations a second. If 10% of visitors go from a hotel's detail page to the booking page, and 10% of those complete a reservation, about how many detail page views per second?",
+        "unit": "views/s",
+        "min": 255,
+        "max": 345,
+        "hint": "Work backwards: divide by 10% once for the booking page, and again for the detail page.",
+        "working": "3 reservations ÷ 10% = 30 booking page views a second. 30 ÷ 10% = 300 detail page views a second. The system is small and read-heavy."
+      },
+      {
+        "kind": "number",
+        "prompt": "Inventory is one row per hotel, room type and date. With 5,000 hotels, 20 room types each, and 2 years of dates, how many rows?",
+        "unit": "million rows",
+        "min": 62,
+        "max": 84,
+        "hint": "2 years is 730 days. Multiply hotels × room types × days.",
+        "working": "5,000 × 20 = 100,000 room types. 100,000 × 730 days = 73 million rows, which fits comfortably in one database."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/reservations books a room type at a hotel for a date range and room count, and carries a reservation ID that works as an idempotency key.", "keywords": ["post+reservation", "idempoten", "reservation id", "reservationid", "reservation_id", "room type", "roomtypeid"] },
+      { "text": "GET /v1/hotels/{id} and GET /v1/hotels/{id}/rooms/{id} return hotel and room details.", "keywords": ["get+hotel", "get+room", "hotels/", "rooms/", "hotel detail", "room detail"] },
+      { "text": "DELETE /v1/reservations/{id} cancels a reservation, and GET /v1/reservations lists the user's reservations.", "keywords": ["delete", "cancel", "get+reservation", "list reservation", "history"], "must": false },
+      { "text": "Admin-only endpoints add, update and delete hotels and rooms.", "keywords": ["admin", "put", "internal", "staff", "ops only"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A hotel service returns hotel and room information, cached heavily.", "keywords": ["hotel service", "cache", "redis", "catalog", "static data"], "why": "This data rarely changes and takes most of the traffic." },
+        { "text": "A reservation service takes bookings and tracks room inventory as reservations are made and cancelled.", "keywords": ["reservation service", "booking service", "inventory service", "inventory"], "why": "Reservations and inventory change together, so one service owns both." },
+        { "text": "A relational database such as MySQL stores reservations and inventory, with read replicas.", "keywords": ["relational", "sql", "mysql", "postgres", "rdbms", "acid"], "why": "The data is small and structured, reads far outnumber writes, and ACID transactions prevent double booking." },
+        { "text": "A payment service charges the customer and updates the status of the reservation.", "keywords": ["payment", "pay service", "billing service", "charge"], "why": "Customers pay in full when they reserve, so a booking is only confirmed once payment succeeds." },
+        { "text": "A CDN serves static content, and a public API gateway handles authentication and rate limiting in front of the services.", "keywords": ["cdn", "gateway", "rate limit", "load balancer", "authenticat"], "must": false, "why": "Images and scripts need not touch the servers, and every service gets the same protection." },
+        { "text": "A rate service returns the price of a room type for each date.", "keywords": ["rate service", "pricing service", "price service", "pricing"], "must": false, "why": "Prices change daily and depend on how full the hotel is, which is a separate concern from booking." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "A customer double-clicks the Book button, and two other customers try to take the last room of a type for the same night at the same moment. How do you prevent double booking?",
+        "points": [
+          { "text": "Double clicks: the reservation ID is created before submitting and acts as an idempotency key, with a unique constraint that rejects the second insert.", "keywords": ["idempoten", "unique", "reservation id", "reservation_id", "same id"] },
+          { "text": "Two customers: without protection both transactions read the same count and both succeed, so use pessimistic locking, optimistic locking with a version number, or a database constraint.", "keywords": ["optimistic", "pessimistic", "for update", "version", "lock", "check constraint", "database constraint"] },
+          { "text": "The availability check and the update of the reserved count happen in one transaction.", "keywords": ["transaction", "atomic", "single statement", "check and update"] },
+          { "text": "States the trade-off: pessimistic locks can deadlock and block other transactions, while optimistic locking and constraints cause many retries under heavy contention, which is fine here because bookings are few.", "keywords": ["trade", "deadlock", "contention", "retries", "retry", "rollback"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Guests book a type of room, not a particular room. How do you store inventory and check that a stay is available, allowing 10% overbooking?",
+        "points": [
+          { "text": "An inventory table has one row per hotel, room type and date, holding the total inventory and the total reserved.", "keywords": ["row per", "one row", "per date", "per day", "per night", "room_type_inventory", "total_reserved", "total reserved"] },
+          { "text": "A stay is available if, for every date in the range, reserved plus requested rooms is at most 110% of inventory.", "keywords": ["110", "1.1", "overbook", "every date", "each date", "every night", "each night", "date range"] },
+          { "text": "The reservation records a room type ID and a room count, not a specific room.", "keywords": ["room type id", "room_type_id", "roomtypeid", "room count", "room number", "specific room", "particular room"] },
+          { "text": "A daily job adds rows for the days ahead; at 73 million rows one database is enough, and it can be sharded by hotel ID later.", "keywords": ["daily job", "cron", "pre-populat", "73 million", "shard", "archive", "cold stor"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The site is adopted by a big travel platform and traffic grows a thousand times. What is overloaded first, and what do you do?",
+        "points": [
+          { "text": "The services are stateless and scale by adding instances, so the database is the bottleneck.", "keywords": ["stateless", "bottleneck", "scale out", "horizontal", "adding instances", "more instances", "autoscal"] },
+          { "text": "Shard the database by hotel ID, since every query includes it.", "keywords": ["shard", "partition", "hotel id", "hotel_id"] },
+          { "text": "Cache inventory in Redis and keep it in step with the database, which stays the source of truth and still rejects an invalid booking when the cache is stale.", "keywords": ["cache", "redis", "cdc", "source of truth", "stale"] }
+        ]
+      },
+      {
+        "prompt": "The room is reserved but the payment fails, or the payment service is down. What happens to the reservation?",
+        "points": [
+          { "text": "The reservation has a status: it stays pending until payment succeeds, and on failure it is cancelled and the inventory released.", "keywords": ["pending", "status", "state machine", "release", "rollback", "roll back", "cancelled", "canceled"] },
+          { "text": "Across separate services this needs a saga with compensating steps or two-phase commit; keeping reservations and inventory in one database keeps that part a local transaction.", "keywords": ["saga", "compensat", "two-phase", "two phase", "2pc", "one database", "same database", "local transaction"] },
+          { "text": "Payment requests are retried with an idempotency key, so the customer is never charged twice.", "keywords": ["idempoten", "retry", "retried", "charged twice", "double charge"], "must": false }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,132 @@
+{
+  "id": "ad-click-aggregation",
+  "title": "Design Ad Click Event Aggregation",
+  "summary": "A data pipeline that counts clicks on online ads in near real time, so advertisers can be billed and can see which ads are doing well.",
+  "notesChapter": 21,
+  "scale": {
+    "readWriteRatio": 0.1,
+    "designTrafficRps": 11600,
+    "given": [
+      "1 billion ad clicks a day, across 2 million ads.",
+      "Peak traffic is about five times the average.",
+      "A click event is about 0.1 KB.",
+      "Click volume grows 30% a year.",
+      "Results may be a few minutes behind, but they are used for billing."
+    ],
+    "notes": [
+      "1 billion clicks ÷ 86,400 seconds ≈ 11,600 clicks/s on average.",
+      "Five times the average is about 58,000 clicks/s at peak.",
+      "1 billion × 0.1 KB = 100 GB of raw events a day × 30 = 3 TB a month."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a system that aggregates ad click events at the scale of Facebook or Google.",
+    "difficulty": "Advanced",
+    "topics": ["Stream processing", "Exactly-once", "Windowing"],
+    "clarify": [
+      { "ask": "How much data comes in?", "answer": "1 billion ad clicks a day, across 2 million ads. Volume grows 30% a year." },
+      { "ask": "What does a click event contain, and how big is it?", "answer": "An ad ID, the click time, a user ID, an IP address and a country. About 0.1 KB." },
+      { "ask": "Which queries must it answer?", "answer": "The number of clicks on an ad in the last M minutes, and the top 100 most clicked ads in the last minute. Both numbers should be configurable, and results are aggregated every minute." },
+      { "ask": "Do the queries need filtering?", "answer": "Yes: by IP address, user ID or country." },
+      { "ask": "How fresh must the results be?", "answer": "A few minutes end to end is fine. These numbers are for billing and reporting, not for the sub-second bidding itself." },
+      { "ask": "Can events arrive late or more than once?", "answer": "Both happen. Handle them." },
+      { "ask": "How exact must the counts be?", "answer": "Correct. They decide what advertisers pay, so a small percentage error is a lot of money." },
+      { "ask": "How spiky is the traffic?", "answer": "Peak is about five times the average." }
+    ],
+    "functional": [
+      { "text": "Return the number of clicks on an ad in the last M minutes.", "keywords": ["number of clicks", "click count", "count", "clicks per ad", "aggregate", "last m minutes"] },
+      { "text": "Return the top N most clicked ads in the last M minutes.", "keywords": ["top n", "top-n", "top 100", "top ads", "most clicked", "most-clicked", "popular"] },
+      { "text": "Filter both results by attributes such as country, IP address or user ID.", "keywords": ["filter", "country", "ip address", "by ip", "dimension", "slice"] },
+      { "text": "Keep the raw click events so results can be recalculated.", "keywords": ["raw", "recalculat", "recomput", "backfill", "reprocess", "replay"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Correct counts, because they are used for billing.", "keywords": ["correct", "accura", "billing", "exact", "precise"] },
+      { "text": "Late and duplicate events are handled properly.", "keywords": ["late event", "late-arriving", "arrive late", "arriving late", "delayed", "duplicate", "dedup", "exactly once"] },
+      { "text": "Robust: the system survives the failure of some of its parts and recovers.", "keywords": ["robust", "fault", "resilien", "recover", "failure", "availab"] },
+      { "text": "End-to-end latency of a few minutes at most.", "keywords": ["latency", "few minutes", "minutes", "near real-time", "near real time"], "must": false },
+      { "text": "Scales to a billion events a day, a peak of five times the average, and 30% growth a year.", "keywords": ["scal", "throughput", "billion", "growth", "peak"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "There are 1 billion ad clicks a day. About how many clicks per second on average?",
+        "unit": "clicks/s",
+        "min": 10000,
+        "max": 13000,
+        "hint": "Divide by 86,400 seconds in a day (or by 100,000 for a quick answer).",
+        "working": "1,000,000,000 ÷ 86,400 ≈ 11,600 clicks per second (10,000 if you divide by 100,000)."
+      },
+      {
+        "kind": "number",
+        "prompt": "The average is about 11,600 clicks a second and the peak is five times the average. About what rate must the pipeline absorb at peak?",
+        "unit": "clicks/s",
+        "min": 50000,
+        "max": 66000,
+        "hint": "Multiply the average by 5.",
+        "working": "11,600 × 5 = 58,000 clicks per second at peak (50,000 if you started from 10,000). Every stage must be sized for this, not for the average."
+      },
+      {
+        "kind": "number",
+        "prompt": "A click event takes about 0.1 KB and there are 1 billion a day. About how much raw click data in a 30-day month, in terabytes?",
+        "unit": "TB",
+        "min": 2.6,
+        "max": 3.5,
+        "hint": "1 billion × 0.1 KB is 100 GB a day. One terabyte is 1,000 GB.",
+        "working": "1 billion × 0.1 KB = 100 GB a day. 100 GB × 30 = 3,000 GB = 3 TB a month."
+      }
+    ],
+    "api": [
+      { "text": "GET /v1/ads/{ad_id}/aggregated_count takes a start and end minute and an optional filter, and returns the ad ID and its click count.", "keywords": ["aggregated_count", "aggregated count", "count", "ad_id", "ad id"] },
+      { "text": "GET /v1/ads/popular_ads takes how many ads to return, the window in minutes and an optional filter, and returns a list of ad IDs.", "keywords": ["popular", "top n", "top-n", "top 100", "most clicked", "window"] },
+      { "text": "Clicks themselves do not come through this API: they arrive as a stream of log events on a message queue.", "keywords": ["stream", "kafka", "queue", "log event", "ingest"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Click events go into a message queue such as Kafka.", "keywords": ["kafka", "queue", "kinesis", "event stream", "log stream", "pub/sub"], "why": "It absorbs the peaks and separates the producers from the aggregation service, so a slow consumer neither holds up nor loses clicks." },
+        { "text": "A raw data store such as Cassandra, or files in cold storage, keeps every click event.", "keywords": ["raw", "cassandra", "cold stor", "s3", "hdfs", "data lake"], "why": "The raw events are the source of truth for recalculating the aggregated numbers and for checking them." },
+        { "text": "An aggregation service, a stream processor built from map, aggregate and reduce nodes, counts clicks per ad per minute and keeps the top N.", "keywords": ["aggregation service", "aggregat", "stream process", "flink", "spark", "reduce", "mapreduce"], "why": "Counting in memory across parallel nodes turns a billion events a day into a small table that is quick to query." },
+        { "text": "An aggregation database holds the per-minute counts and top N lists, and a query service serves dashboards from it.", "keywords": ["aggregation database", "aggregated data", "per-minute", "query service", "dashboard", "olap", "clickhouse", "druid"], "why": "Queries read small precomputed rows instead of scanning raw events." },
+        { "text": "The aggregated results go to a second message queue before a writer stores them.", "keywords": ["second queue", "second message queue", "second kafka", "another queue", "two queues", "atomic", "exactly-once", "exactly once"], "must": false, "why": "Writing results and recording progress can then be committed together, which is what makes exactly-once processing possible." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Clicks arrive late and out of order. Which timestamp do you aggregate on, and how do you decide that a minute is complete?",
+        "points": [
+          { "text": "Aggregate on event time, when the click happened, not on processing time, because queues and networks delay events.", "keywords": ["event time", "event-time", "click time", "click timestamp", "processing time", "when the click happened"] },
+          { "text": "Use a watermark: keep each window open a little longer to catch late events, trading latency for accuracy.", "keywords": ["watermark", "grace", "allowed lateness", "open a little longer", "extend", "wait"] },
+          { "text": "Events that miss even the watermark are corrected by an end-of-day reconciliation against the raw data.", "keywords": ["reconcil", "end-of-day", "end of day", "batch job", "corrected later", "recalculat"] },
+          { "text": "Counts per ad use a tumbling one-minute window; the top N over M minutes uses a sliding window.", "keywords": ["tumbling", "sliding", "fixed window", "hopping"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The counts are used for billing. How do you make sure each click is counted exactly once, even if an aggregation node crashes in the middle of a minute?",
+        "points": [
+          { "text": "At-least-once delivery is not enough: a node that crashes after sending its result but before recording its offset will count the same events again.", "keywords": ["at-least-once", "at least once", "duplicate", "count twice", "counted twice", "count the same", "exactly-once", "exactly once"] },
+          { "text": "Save the offset and the result together in one atomic transaction, or make the downstream write idempotent.", "keywords": ["atomic", "transaction", "idempoten", "two-phase", "2pc"] },
+          { "text": "Snapshot the in-memory aggregation state regularly, so a replacement node resumes from the last snapshot and the committed offset.", "keywords": ["snapshot", "checkpoint", "resume", "restore", "committed offset"] },
+          { "text": "Duplicates resent by clients are removed using an event ID, and deliberate click fraud is left to a risk engine.", "keywords": ["dedup", "event id", "click id", "risk", "fraud"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "One ad goes viral and the aggregation node that owns it is overloaded. What happens, and what do you do?",
+        "points": [
+          { "text": "It is a hotspot: events are partitioned by ad ID, so one node gets far more than its share and falls behind.", "keywords": ["hotspot", "hot spot", "hot key", "skew", "partitioned by ad", "falls behind", "lag"] },
+          { "text": "The node asks the resource manager for more capacity, splits the hot ad's events across extra nodes, and merges their partial counts.", "keywords": ["split", "resource manager", "extra node", "more nodes", "merge", "partial count", "local aggregation", "salt"] },
+          { "text": "The queue holds the backlog meanwhile, and its lag is the metric to alert on.", "keywords": ["backlog", "kafka", "queue", "buffer", "monitor", "alert"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A bug is found in the aggregation logic: the counts since yesterday are wrong. How do you recover?",
+        "points": [
+          { "text": "The raw events were kept, so the affected period is recalculated from them.", "keywords": ["raw", "recalculat", "recomput", "backfill", "replay", "reprocess"] },
+          { "text": "The recalculation runs as a batch job through a separate, dedicated aggregation service, so live processing is not slowed down.", "keywords": ["separate", "dedicated", "batch", "kappa", "isolat", "offline"] },
+          { "text": "A daily reconciliation job that compares aggregated results with the raw data would catch such errors.", "keywords": ["reconcil", "compare", "audit", "monitor"], "must": false }
+        ]
+      }
+    ]
+  }
+}

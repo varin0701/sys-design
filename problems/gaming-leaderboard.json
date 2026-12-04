@@ -1,0 +1,135 @@
+{
+  "id": "gaming-leaderboard",
+  "title": "Design a Real-time Gaming Leaderboard",
+  "summary": "A leaderboard for an online mobile game that ranks every player by score in real time and starts afresh with each monthly tournament.",
+  "notesChapter": 25,
+  "scale": {
+    "readWriteRatio": 0.1,
+    "designTrafficRps": 2500,
+    "given": [
+      "5 million daily active users and 25 million monthly active users.",
+      "Each player plays about 10 matches a day, and a win scores one point.",
+      "Peak load is about five times the average.",
+      "A new leaderboard starts with each monthly tournament.",
+      "A leaderboard entry is a 24-character user ID and a 2-byte score."
+    ],
+    "notes": [
+      "5 million × 10 = 50 million score updates a day ÷ 86,400 ≈ 580/s, or about 500/s if you round a day to 100,000 seconds.",
+      "Peak: 5 × 500 = 2,500 updates/s, well within what one Redis node can do.",
+      "25 million × 26 bytes = 650 MB. Even doubled for index overhead it fits in memory on one node.",
+      "If each daily user opens the leaderboard once a day, that is 5 million ÷ 86,400 ≈ 58 reads/s."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a real-time leaderboard for an online mobile game.",
+    "difficulty": "Advanced",
+    "topics": ["Sorted sets", "Ranking", "Sharding"],
+    "clarify": [
+      { "ask": "How does a player score?", "answer": "A player gets one point each time they win a match." },
+      { "ask": "Is every player on the leaderboard?", "answer": "Yes, all of them." },
+      { "ask": "Does the leaderboard cover a fixed period?", "answer": "A new tournament starts each month, and each tournament has its own leaderboard." },
+      { "ask": "What do we show?", "answer": "The top 10 players, and the rank of the player who is looking. As a bonus, the four players just above and just below them." },
+      { "ask": "How many players are there, and how often do they play?", "answer": "5 million daily active users and 25 million monthly. Each plays about 10 matches a day. For sizing, treat every match as a score update, and expect peaks of about five times the average." },
+      { "ask": "Does it have to be real time?", "answer": "Yes, or as near as you can get. A leaderboard rebuilt by a batch job is not acceptable." },
+      { "ask": "What if two players have the same score?", "answer": "They share a rank. Breaking ties is a bonus topic." },
+      { "ask": "How big is one leaderboard entry?", "answer": "A 24-character user ID and a score that fits in 2 bytes." }
+    ],
+    "functional": [
+      { "text": "Show the top 10 players.", "keywords": ["top 10", "top ten", "top-10", "top players", "top k", "top n"] },
+      { "text": "Show a given player's rank.", "keywords": ["rank", "position", "standing"] },
+      { "text": "A win adds a point to the player's score.", "keywords": ["win", "update", "increment", "add a point", "earn", "award"] },
+      { "text": "Show the four players just above and below a given player.", "keywords": ["above", "below", "around", "neighbour", "neighbor", "nearby", "surrounding"], "must": false },
+      { "text": "A new leaderboard starts with each monthly tournament.", "keywords": ["month", "tournament", "season", "reset"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Real time: a score change shows on the leaderboard almost at once.", "keywords": ["real time", "real-time", "realtime", "instant", "immediate", "latency", "fresh"] },
+      { "text": "Scales to millions of players and thousands of score updates a second.", "keywords": ["scal", "million", "throughput", "2,500", "2500"] },
+      { "text": "Available and reliable: the leaderboard stays up and scores are not lost.", "keywords": ["availab", "reliab", "uptime", "fault", "durab", "not lost"] },
+      { "text": "Scores cannot be faked by players.", "keywords": ["fake", "cheat", "tamper", "secur", "trust", "forge"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "5 million daily players each play about 10 matches a day, and every match counts as a score update. About how many score updates per second on average?",
+        "unit": "updates/s",
+        "min": 490,
+        "max": 670,
+        "hint": "50 million updates a day, divided by 86,400 seconds (or by 100,000 for a quick answer).",
+        "working": "5,000,000 × 10 = 50 million a day. 50,000,000 ÷ 86,400 ≈ 580 updates per second. Rounding the day to 100,000 seconds gives the 500 that is usually quoted."
+      },
+      {
+        "kind": "number",
+        "prompt": "Take the average as about 500 score updates a second. The peak is five times the average. How many updates per second at peak?",
+        "unit": "updates/s",
+        "min": 2200,
+        "max": 2900,
+        "hint": "Multiply the average by five.",
+        "working": "5 × 500 = 2,500 updates per second. With the unrounded 580 it is about 2,900. Either way a single Redis node can take it."
+      },
+      {
+        "kind": "number",
+        "prompt": "All 25 million monthly players are in the leaderboard. An entry is a 24-character user ID plus a 2-byte score. About how many megabytes is that, before any overhead?",
+        "unit": "MB",
+        "min": 550,
+        "max": 750,
+        "hint": "24 + 2 = 26 bytes an entry. One megabyte is a million bytes.",
+        "working": "25,000,000 × 26 bytes = 650 million bytes = 650 MB. Doubling it for the index structures still gives only about 1.3 GB, which fits in memory on one node."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/scores takes a user ID and the points won, and adds them to that player's score.", "keywords": ["post", "update score", "add points", "increment", "put"] },
+      { "text": "GET /v1/scores returns the top 10 players with their scores.", "keywords": ["top 10", "top ten", "top-10", "top n", "top k", "get+top"] },
+      { "text": "GET /v1/scores/{user_id} returns one player's score and rank.", "keywords": ["rank", "scores/", "position", "own score", "my score"] },
+      { "text": "The score update is internal: only game servers may call it, never game clients.", "keywords": ["internal", "only game server", "server-to-server", "not exposed", "private", "not public"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "The game service checks that a win is real and then calls the leaderboard service. Clients never set scores themselves.", "keywords": ["game service", "game server", "validat", "verif", "server-side", "server side"], "why": "A client that reports its own score can be tampered with through a proxy." },
+        { "text": "A leaderboard service that updates scores and answers top 10 and rank queries.", "keywords": ["leaderboard service", "leaderboard server", "ranking service", "score service", "api server"], "must": false, "why": "It keeps the ranking logic in one place, behind a small API." },
+        { "text": "A Redis sorted set holds user IDs ordered by score, with one set per month.", "keywords": ["redis", "sorted set", "zset", "skip list", "skiplist"], "why": "It stays sorted as scores change, so updates, top 10 and rank lookups are all fast with millions of players." },
+        { "text": "A relational database keeps user profiles and a record of every point won.", "keywords": ["mysql", "postgres", "relational", "sql", "database", "profile"], "why": "The leaderboard needs names to display, and the point history can rebuild Redis after a failure." },
+        { "text": "A cache of profile details for the top 10 players.", "keywords": ["cach", "memcache", "redis hash"], "must": false, "why": "Everyone asks for the same ten players, so their names should not hit the database each time." },
+        { "text": "Optionally, a message queue between the game service and the leaderboard service.", "keywords": ["queue", "kafka", "pub/sub", "pubsub", "event stream", "broker"], "must": false, "why": "It is worth adding when other services also want game results, or to absorb bursts." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Why is a relational table with an index on score not enough, and how does the store you chose return a player's rank quickly?",
+        "points": [
+          { "text": "In SQL, a player's rank means counting every row with a higher score, a scan that gets slower with every player added.", "keywords": ["count", "scan", "slow", "nested", "sort all", "order by"] },
+          { "text": "A Redis sorted set keeps its members in score order at all times, using a hash table plus a skip list.", "keywords": ["sorted set", "zset", "skip list", "skiplist", "always sorted", "kept sorted"] },
+          { "text": "ZINCRBY adds a point, ZREVRANGE 0 to 9 reads the top 10 and ZREVRANK gives a rank, each in logarithmic time.", "keywords": ["zincrby", "zrevrange", "zrevrank", "zadd", "zrank", "log n", "logarithmic", "o(log"] },
+          { "text": "For the neighbours, find the player's rank and then read the range from four places above to four below.", "keywords": ["neighbour", "neighbor", "above", "below", "around", "range"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The game grows a hundredfold to 500 million daily players: about 65 GB of entries and 250,000 updates a second at peak. One Redis node is no longer enough. How do you shard, and what happens to the top 10 and to rank?",
+        "points": [
+          { "text": "Fixed partitions by score range: each shard holds one band of scores, and a player moves to another shard when their score crosses a boundary.", "keywords": ["score range", "range partition", "range-partition", "by score", "fixed partition", "range shard", "range-based", "band"] },
+          { "text": "The top 10 comes from the shard with the highest scores alone.", "keywords": ["highest", "top shard", "last shard", "first shard", "one shard", "single shard"] },
+          { "text": "A player's rank is their rank inside their own shard plus the number of players in every higher shard.", "keywords": ["plus", "add the", "add up", "sum", "higher shard", "shards above"] },
+          { "text": "Hash partitioning spreads load evenly, but the top 10 needs a scatter-gather over every shard and an exact rank becomes hard to compute.", "keywords": ["hash", "scatter", "gather", "merge", "redis cluster", "every shard", "all shards"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The Redis node holding the leaderboard crashes. What happens?",
+        "points": [
+          { "text": "A replica is promoted, so the leaderboard is back within seconds.", "keywords": ["replica", "failover", "fail over", "standby", "promot", "sentinel"] },
+          { "text": "If the sorted set is lost altogether, it is rebuilt by replaying the point records in the relational database.", "keywords": ["rebuil", "replay", "recreate", "reconstruct", "recompute", "mysql", "from the database", "from the db"] },
+          { "text": "Redis persistence (snapshots or an append-only file) limits how much is lost in the first place.", "keywords": ["persist", "snapshot", "aof", "rdb", "append-only", "append only"], "must": false }
+        ]
+      },
+      {
+        "prompt": "As a tournament ends, score updates spike far above the usual peak and the leaderboard service falls behind. What happens?",
+        "points": [
+          { "text": "A queue between the game service and the leaderboard service absorbs the burst; scores show a little late but none are lost.", "keywords": ["queue", "kafka", "buffer", "absorb"] },
+          { "text": "The leaderboard servers are stateless, so more can be added to work through the backlog.", "keywords": ["stateless", "scale out", "autoscal", "auto-scal", "more servers", "more instances", "horizontal", "serverless"], "must": false },
+          { "text": "Each win is also recorded in the database, so a leaderboard update that was delayed or dropped can be applied again later.", "keywords": ["recorded", "persist", "retry", "replay", "applied again", "durab"], "must": false }
+        ]
+      }
+    ]
+  }
+}

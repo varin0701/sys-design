@@ -1,0 +1,133 @@
+{
+  "id": "google-drive",
+  "title": "Design Google Drive",
+  "summary": "A cloud file storage service: users upload files, reach them from any of their devices, keep them in sync and share them with others.",
+  "notesChapter": 15,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 460,
+    "given": [
+      "50 million signed-up users, of whom 10 million are active each day.",
+      "Every user gets 10 GB of free space.",
+      "Each active user uploads about 2 files a day, and downloads about as often.",
+      "An average file is 500 KB; the largest allowed is 10 GB."
+    ],
+    "notes": [
+      "50 million users × 10 GB = 500 million GB = 500 PB of space to provide.",
+      "10 million × 2 = 20 million uploads a day ÷ 86,400 ≈ 230 uploads/s; with as many downloads, about 460 req/s.",
+      "20 million uploads × 500 KB = 10 TB of new file data a day."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a file storage and sync service like Google Drive.",
+    "difficulty": "Core",
+    "topics": ["Block storage", "Delta sync", "Conflicts", "Notifications"],
+    "clarify": [
+      { "ask": "Which features matter most?", "answer": "Uploading and downloading files, syncing them across devices, sharing them, seeing a file's revisions, and a notification when a file is edited, deleted or shared with you." },
+      { "ask": "Mobile, web, or both?", "answer": "Both." },
+      { "ask": "Which file types, and how large?", "answer": "Any type. The largest file allowed is 10 GB; an average one is about 500 KB." },
+      { "ask": "How many users?", "answer": "50 million signed up, 10 million active each day. Every user gets 10 GB of free space." },
+      { "ask": "How often do they upload and download?", "answer": "An active user uploads about 2 files a day, and downloads about as often." },
+      { "ask": "Must files be encrypted?", "answer": "Yes, files in storage must be encrypted." },
+      { "ask": "Do several people edit one document at the same time, as in Google Docs?", "answer": "No. Live collaborative editing is out of scope." }
+    ],
+    "functional": [
+      { "text": "Upload and download files.", "keywords": ["upload", "download", "store files"] },
+      { "text": "Sync files across all of a user's devices.", "keywords": ["sync", "across devices", "all devices", "every device"] },
+      { "text": "Share files with other people.", "keywords": ["share", "sharing", "permission"] },
+      { "text": "Keep a revision history for each file.", "keywords": ["revision", "version", "history"] },
+      { "text": "Notify users when a file is edited, deleted or shared with them.", "keywords": ["notif", "alert", "inform"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Reliable: a stored file is never lost.", "keywords": ["reliab", "durab", "lost", "lose", "data loss"] },
+      { "text": "Uses little bandwidth, which matters most on mobile data.", "keywords": ["bandwidth", "mobile data", "data plan", "network usage", "delta", "compress"] },
+      { "text": "Highly available: still usable when a server fails or the network is poor.", "keywords": ["availab", "uptime", "fault", "offline"] },
+      { "text": "Sync is fast, so a change shows up on other devices within seconds.", "keywords": ["fast", "quick", "sync speed", "latency", "within seconds"], "must": false },
+      { "text": "Scales to 10 million daily users and hundreds of petabytes.", "keywords": ["scal", "10 million", "10m", "50 million", "petabyte", "pb"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "50 million users each get 10 GB of space. About how much storage must be provided in total, in petabytes?",
+        "unit": "PB",
+        "min": 430,
+        "max": 570,
+        "hint": "50 million × 10 GB is 500 million GB. One petabyte is a million gigabytes.",
+        "working": "50,000,000 × 10 GB = 500 million GB = 500 PB."
+      },
+      {
+        "kind": "number",
+        "prompt": "10 million active users each upload 2 files a day. About how many uploads per second?",
+        "unit": "uploads/s",
+        "min": 200,
+        "max": 270,
+        "hint": "20 million uploads a day, divided by 86,400 seconds.",
+        "working": "10,000,000 × 2 = 20 million uploads a day. 20,000,000 ÷ 86,400 ≈ 230 uploads per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "20 million files are uploaded a day, and an average file is 500 KB. About how much new file data per day, in terabytes?",
+        "unit": "TB",
+        "min": 8.5,
+        "max": 11.5,
+        "hint": "20 million × 500 KB. One terabyte is a billion kilobytes.",
+        "working": "20,000,000 × 500 KB = 10 billion KB = 10 TB a day, about 3.65 PB a year."
+      }
+    ],
+    "api": [
+      { "text": "Upload in two forms: a simple upload for small files, and a resumable upload for large ones that can continue after a break.", "keywords": ["resum", "chunk", "multipart", "simple upload", "uploadtype"] },
+      { "text": "Download a file, given its path or ID.", "keywords": ["download", "get", "fetch"] },
+      { "text": "List the revisions of a file.", "keywords": ["revision", "version", "history"] },
+      { "text": "Every call is authenticated and sent over HTTPS.", "keywords": ["auth", "https", "tls", "ssl", "token"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Block servers split each file into blocks of at most 4 MB, compress and encrypt them, and upload them to cloud storage.", "keywords": ["block server", "block", "chunk", "split"], "why": "Working in blocks is what makes delta sync, deduplication and resumable transfers possible." },
+        { "text": "Cloud object storage such as S3 holds the blocks, replicated across regions, with cold storage for files left untouched for a long time.", "keywords": ["s3", "object stor", "blob", "cloud storage", "cold storage", "glacier"], "why": "Replication across regions is what keeps files from being lost, and at 500 PB the price of storage matters." },
+        { "text": "A metadata database, relational and with a cache in front, records users, files, versions and the blocks that make up each version.", "keywords": ["metadata", "relational", "mysql", "sql", "postgres", "block table", "file table"], "why": "Every device has to agree on what the latest version of a file is, so this data needs strong consistency." },
+        { "text": "A notification service tells a user's other devices that a file changed, over long polling.", "keywords": ["notification", "notify", "long poll", "long-poll", "pub/sub", "pubsub", "push"], "why": "Without it, every device would have to keep asking whether anything is new." },
+        { "text": "API servers behind a load balancer handle sign-in and metadata; file content does not pass through them.", "keywords": ["api server", "load balancer", "stateless"], "must": false, "why": "Everything that is not a file transfer scales the ordinary way." },
+        { "text": "An offline backup queue holds change events for devices that are not connected.", "keywords": ["queue", "offline", "kafka"], "must": false, "why": "A device that was switched off still gets every change when it comes back." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "A user changes one paragraph in a 1 GB file. How do you avoid sending the whole file again?",
+        "points": [
+          { "text": "Files are split into blocks, and each block is identified by a hash of its content.", "keywords": ["block", "chunk", "hash", "checksum", "fingerprint"] },
+          { "text": "Delta sync: compare hashes and upload only the blocks that changed. A 1 GB file is 250 blocks of 4 MB, and one edit touches very few.", "keywords": ["delta", "only the blocks that changed", "only the changed", "changed block", "modified block", "only changed", "diff", "rsync"] },
+          { "text": "Blocks are compressed before they are sent, with an algorithm chosen by file type.", "keywords": ["compress", "gzip", "bzip", "zip"], "must": false },
+          { "text": "A new version is a new list of block references, so unchanged blocks are shared between versions and identical blocks are stored once.", "keywords": ["dedup", "de-dup", "reference", "shared between", "stored once", "pointer"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Two devices save different changes to the same file at nearly the same moment. What happens?",
+        "points": [
+          { "text": "The update the server processes first wins and becomes the new version.", "keywords": ["wins", "processed first", "processes first", "first update", "first write", "first one", "optimistic", "version check"] },
+          { "text": "The later update is reported as a conflict: both copies are kept, and the user merges them or picks one.", "keywords": ["conflict", "both copies", "both versions", "keep both", "merge"] },
+          { "text": "The metadata database must be strongly consistent, with transactions, so no device ever sees two different latest versions.", "keywords": ["strong consisten", "strongly consisten", "consisten", "acid", "transaction", "relational"] },
+          { "text": "Cached metadata is invalidated on every write, so the cache never disagrees with the database.", "keywords": ["invalidat", "evict", "purge"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A block server dies in the middle of several uploads. What happens?",
+        "points": [
+          { "text": "Other block servers pick up the unfinished jobs.", "keywords": ["pick up", "other block server", "another block server", "other server", "another server", "reassign", "take over", "retry"] },
+          { "text": "The file is still marked pending in the metadata database, so no device treats a half-uploaded file as complete.", "keywords": ["pending", "status", "incomplete", "half", "not complete", "not marked"] },
+          { "text": "Blocks already in cloud storage are recognised by their hash, so the upload resumes without sending them again.", "keywords": ["hash", "resum", "already uploaded", "already stored", "dedup", "idempot"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A notification server holding a very large number of long-polling connections dies. What happens?",
+        "points": [
+          { "text": "Clients notice the lost connection and reconnect to another notification server.", "keywords": ["reconnect", "re-connect", "another notification", "another server", "different server"] },
+          { "text": "No change is lost: after reconnecting, each client pulls what it missed from the metadata service or the offline backup queue.", "keywords": ["pull", "missed", "catch up", "backup queue", "offline queue", "fetch", "latest changes"] },
+          { "text": "Reconnecting that many clients takes time, so they come back gradually and not all at once.", "keywords": ["gradual", "backoff", "back off", "jitter", "storm", "thundering", "takes time", "slow"], "must": false }
+        ]
+      }
+    ]
+  }
+}

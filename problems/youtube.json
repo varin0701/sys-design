@@ -1,0 +1,134 @@
+{
+  "id": "youtube",
+  "title": "Design YouTube",
+  "summary": "A video sharing service: creators upload videos, and viewers around the world stream them on phones, browsers and televisions.",
+  "notesChapter": 14,
+  "scale": {
+    "readWriteRatio": 50,
+    "designTrafficRps": 300,
+    "given": [
+      "5 million daily active users.",
+      "Each watches about 5 videos a day.",
+      "About 10% of users upload one video a day.",
+      "An average video is 300 MB; the largest allowed upload is 1 GB.",
+      "A CDN charges about $0.02 for each gigabyte it serves."
+    ],
+    "notes": [
+      "5 million × 10% = 500,000 uploads a day × 300 MB = 150 TB of new video a day, before transcoding.",
+      "5 million × 5 = 25 million views a day ÷ 86,400 ≈ 290 views/s, about 50 views for every upload.",
+      "25 million views × 0.3 GB = 7.5 million GB a day × $0.02 = $150,000 a day in CDN fees."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a video sharing service like YouTube.",
+    "difficulty": "Core",
+    "topics": ["Blob storage", "Transcoding", "CDN", "Cost"],
+    "clarify": [
+      { "ask": "Which features matter most?", "answer": "Uploading a video and watching one. Comments, likes, subscriptions and recommendations are out of scope." },
+      { "ask": "Which clients do we support?", "answer": "Mobile apps, web browsers and smart TVs." },
+      { "ask": "How many users?", "answer": "5 million daily active users. Each watches about 5 videos a day, and about 10% of them upload one video a day." },
+      { "ask": "How big are the videos?", "answer": "300 MB on average. The largest upload we accept is 1 GB." },
+      { "ask": "Which formats and resolutions?", "answer": "We accept most common formats, and viewers can pick the playback quality." },
+      { "ask": "Where are the viewers?", "answer": "All over the world. A large share are international." },
+      { "ask": "Can we use existing cloud services?", "answer": "Yes: use a cloud CDN and blob storage. For costing, assume the CDN charges about $0.02 per gigabyte served." },
+      { "ask": "Do videos need to be protected?", "answer": "Yes. Only authorised users may upload, and stored video should be encrypted." }
+    ],
+    "functional": [
+      { "text": "A user can upload a video.", "keywords": ["upload", "publish", "post a video"] },
+      { "text": "A user can watch a video, streamed smoothly.", "keywords": ["watch", "stream", "play", "view"] },
+      { "text": "The viewer can change the video quality.", "keywords": ["quality", "resolution", "bitrate", "720", "1080", "adaptive"] },
+      { "text": "It works on mobile apps, web browsers and smart TVs.", "keywords": ["mobile", "browser", "tv", "device", "platform"], "must": false },
+      { "text": "Uploads are restricted to authorised users, and stored video is encrypted.", "keywords": ["encrypt", "authori", "drm", "protect", "secur"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Smooth playback: a video starts quickly and rarely buffers, wherever the viewer is.", "keywords": ["smooth", "buffer", "latency", "fast", "quick", "lag"] },
+      { "text": "Highly available and reliable: an uploaded video is never lost.", "keywords": ["availab", "reliab", "durab", "lost", "lose", "fault"] },
+      { "text": "Low infrastructure cost, since CDN and storage bills dominate.", "keywords": ["cost", "cheap", "bill", "budget", "expens"] },
+      { "text": "Uploads are fast and survive a dropped connection.", "keywords": ["upload+fast", "upload+quick", "upload speed", "resum"], "must": false },
+      { "text": "Scales to 5 million daily users watching from around the world.", "keywords": ["scal", "5 million", "5m", "global", "international", "worldwide", "around the world"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "5 million daily users; 10% of them upload one 300 MB video a day. About how much new video is stored per day, in terabytes?",
+        "unit": "TB",
+        "min": 130,
+        "max": 170,
+        "hint": "500,000 uploads × 300 MB. One terabyte is a million megabytes.",
+        "working": "5,000,000 × 10% = 500,000 uploads. 500,000 × 300 MB = 150 million MB = 150 TB a day, before transcoding adds more copies."
+      },
+      {
+        "kind": "number",
+        "prompt": "5 million users each watch 5 videos a day. About how many video views start per second?",
+        "unit": "views/s",
+        "min": 250,
+        "max": 330,
+        "hint": "25 million views a day, divided by 86,400 seconds.",
+        "working": "5,000,000 × 5 = 25 million views a day. 25,000,000 ÷ 86,400 ≈ 290 views per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "25 million views a day, each streaming a 0.3 GB video from a CDN that charges $0.02 per GB. About how many dollars a day does the CDN cost?",
+        "unit": "dollars a day",
+        "min": 130000,
+        "max": 170000,
+        "hint": "25 million × 0.3 GB is 7.5 million GB. Multiply by 0.02.",
+        "working": "25,000,000 × 0.3 GB = 7.5 million GB a day. 7,500,000 × $0.02 = $150,000 a day, which is why cutting CDN cost is worth real design effort."
+      }
+    ],
+    "api": [
+      { "text": "An upload call that returns a pre-signed URL; the client then sends the file straight to blob storage, in chunks so it can resume.", "keywords": ["pre-signed", "presigned", "signed url", "upload url", "chunk", "resum", "multipart"] },
+      { "text": "A call to create or update the video's metadata: title, description, size, format.", "keywords": ["metadata", "title", "description"] },
+      { "text": "Playback: the client gets the video's details and streaming address from the API, then pulls the video from the CDN over a streaming protocol such as HLS or MPEG-DASH.", "keywords": ["cdn", "hls", "dash", "manifest", "stream", "playback"] }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Original storage: blob storage, such as S3, that holds the raw uploaded file.", "keywords": ["blob", "s3", "object stor", "original stor", "raw"], "why": "Video files are large binary objects that need cheap, durable storage, and the original is the source for every transcode." },
+        { "text": "Transcoding servers convert each upload into several resolutions and formats, and write the results to transcoded storage.", "keywords": ["transcod", "encod", "resolution", "bitrate"], "why": "Devices and connections differ, so one upload has to become many versions before everyone can watch it." },
+        { "text": "A CDN serves the transcoded video from edge servers close to the viewer.", "keywords": ["cdn", "edge", "content delivery", "cloudfront", "akamai"], "why": "Streaming from one origin would be slow for distant viewers and would swamp the origin." },
+        { "text": "A metadata database with a cache holds each video's title, owner, status and file locations.", "keywords": ["metadata", "database", "db", "mysql", "sql"], "why": "Both the player and the upload flow look up a video's details constantly, and that data is small and read often." },
+        { "text": "API servers behind a load balancer handle everything except the video bytes: upload requests, metadata, sign-in.", "keywords": ["api server", "load balancer", "stateless", "web server"], "must": false, "why": "They stay small and stateless because the large files travel around them, not through them." },
+        { "text": "A completion queue: when transcoding finishes, an event is queued and a handler marks the video ready and tells the uploader.", "keywords": ["queue", "event", "kafka", "sqs", "completion", "async"], "must": false, "why": "Transcoding takes minutes, so the upload request cannot wait for it." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "A raw 1 GB upload has to become something every device can play. How does the transcoding pipeline work?",
+        "points": [
+          { "text": "Split the video into short chunks, aligned to groups of pictures, so chunks are encoded in parallel and retried one at a time.", "keywords": ["chunk", "split", "segment", "gop", "group of pictures", "parallel"] },
+          { "text": "Describe the work as a DAG of tasks: video encodings, audio encoding, thumbnails, watermark.", "keywords": ["dag", "directed acyclic", "graph", "thumbnail", "watermark", "workflow"] },
+          { "text": "A scheduler puts the tasks on a queue and a resource manager assigns them to workers, so the fleet grows with the backlog.", "keywords": ["scheduler", "queue", "worker", "resource manager"] },
+          { "text": "The output is several resolutions and bitrates, so the player can switch quality as the network changes.", "keywords": ["adaptive", "bitrate", "resolution", "360p", "720p", "1080p", "abr"], "must": false }
+        ]
+      },
+      {
+        "prompt": "CDN delivery is the largest bill, about $150,000 a day at this scale. How do you cut it without hurting most viewers?",
+        "points": [
+          { "text": "Views follow a long tail: serve only the popular videos from the CDN, and the rest from your own video servers.", "keywords": ["popular", "long tail", "long-tail", "own server", "own video server", "origin"] },
+          { "text": "Keep fewer encoded versions of rarely watched videos, and encode the others on demand.", "keywords": ["on demand", "on-demand", "fewer", "lazy", "when requested", "rarely watched"] },
+          { "text": "A video popular in one region does not need to be copied to every other region.", "keywords": ["region", "local", "geograph", "countr"] },
+          { "text": "At very large scale, build your own CDN and partner with internet providers.", "keywords": ["own cdn", "isp", "internet provider", "peer", "partner"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A transcoding worker dies halfway through a video. What happens?",
+        "points": [
+          { "text": "The task goes back on the queue and another worker retries it; chunks kept in temporary storage mean only that piece is redone.", "keywords": ["retry", "retries", "requeue", "re-queue", "another worker", "temporary storage", "reassign", "redo"] },
+          { "text": "The video stays in a processing state and is not shown as ready until every task has finished.", "keywords": ["processing", "status", "pending", "not ready", "ready", "state"] },
+          { "text": "A malformed file is not retried for ever: processing stops and the uploader gets an error.", "keywords": ["malformed", "corrupt", "non-recoverable", "unrecoverable", "error code", "give up", "dead letter", "max retries"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A creator's connection drops when a 1 GB upload is 80% done. What happens?",
+        "points": [
+          { "text": "The file was uploaded in chunks, so the client resumes and sends only the chunks that are missing.", "keywords": ["chunk", "resum", "multipart", "missing part", "where it left off"] },
+          { "text": "Storage keeps track of which chunks have arrived, and the client asks before it resumes.", "keywords": ["track", "offset", "which chunks", "received", "upload id", "session"], "must": false },
+          { "text": "Nothing is transcoded or published until the whole file has arrived.", "keywords": ["whole file", "complete", "checksum", "verif", "assembl", "not published"], "must": false }
+        ]
+      }
+    ]
+  }
+}

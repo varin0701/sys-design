@@ -1,0 +1,188 @@
+{
+  "id": "consensus",
+  "track": "patterns",
+  "group": "Staying correct and available",
+  "order": 22,
+  "title": "Consensus and leader election",
+  "summary": "Get a group of machines to agree on one leader and one ordered log, even while some of them crash or lose contact, by requiring a majority for every decision.",
+  "minutes": 16,
+  "notesChapters": [19, 27, 6, 28],
+  "usedIn": ["distributed-message-queue", "key-value-store", "digital-wallet", "stock-exchange"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "A database has a primary and a standby in different racks. The link between them fails. Each stops hearing the other, each concludes the other is dead, and the standby promotes itself. Now two machines accept writes and their data drifts apart. This is split brain. No timeout setting prevents it, because a dead machine and an unreachable one look identical from outside.",
+        "The underlying problem is agreement. Several machines must settle on one answer, such as who the leader is or what the next entry in a log is, while messages are delayed or lost and machines crash and return.",
+        "A consensus algorithm solves it with two guarantees. Once a value is decided, it is never undone. And the group keeps working as long as more than half of its members can talk to each other. Raft and Paxos are the best-known examples."
+      ]
+    },
+    {
+      "heading": "Majorities, and why the count is odd",
+      "paragraphs": [
+        "The core idea is that nothing counts until a majority, more than half of the nodes, has accepted it. The required number is also called a quorum. Any two majorities of the same group share at least one node. So two contradictory decisions can never both gather enough support, and a new leader's majority always includes a node that saw every earlier decision.",
+        "A fourth node raises the majority to three and survives no more failures than three nodes do, while adding a machine that can fail. That is why clusters have 3, 5 or 7 members. Five is common in production: one node can be down for maintenance and another can still fail.",
+        "When the network splits, the side holding a majority carries on. The smaller side cannot reach a quorum and refuses writes. It gives up availability to stay correct."
+      ],
+      "table": {
+        "columns": ["Nodes", "Majority", "Failures survived"],
+        "rows": [
+          ["3", "2", "1"],
+          ["4", "3", "1"],
+          ["5", "3", "2"],
+          ["7", "4", "3"]
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "A five-node cluster split by a network fault. The leader can still reach two followers, so its side has a majority and keeps accepting writes. Nodes 4 and 5 cannot elect a leader of their own and refuse them.",
+        "nodes": [
+          { "id": "n2", "label": "Node 2", "column": 0, "note": "follower" },
+          { "id": "n3", "label": "Node 3", "column": 0, "note": "follower" },
+          { "id": "n1", "label": "Node 1, leader", "column": 1, "note": "3 of 5: keeps working" },
+          { "id": "n4", "label": "Node 4", "column": 2, "note": "2 of 5: refuses writes" },
+          { "id": "n5", "label": "Node 5", "column": 2, "note": "2 of 5: refuses writes" }
+        ],
+        "edges": [
+          { "from": "n1", "to": "n2", "label": "heartbeat" },
+          { "from": "n1", "to": "n3", "label": "heartbeat" },
+          { "from": "n1", "to": "n4", "label": "link cut" },
+          { "from": "n1", "to": "n5", "label": "link cut" }
+        ]
+      }
+    },
+    {
+      "heading": "Electing a leader",
+      "paragraphs": [
+        "Raft was designed to be easy to explain, so it is the one to learn. It elects one leader and lets that leader make every decision.",
+        "Time is divided into numbered terms. Each term has at most one leader. The leader sends a heartbeat to every follower many times a second. Each follower runs a timer set to a random length, for example between 150 and 300 milliseconds, and restarts it on every heartbeat.",
+        "If a follower's timer runs out, it assumes the leader is gone. It adds one to the term, votes for itself and asks the others for their votes. A node grants one vote per term, to the first candidate that asks and whose log is at least as complete as its own. A candidate with votes from a majority becomes leader and starts sending heartbeats.",
+        "The random timers make it unlikely that two followers stand at the same moment. If they do and the vote splits, nobody wins, the timers run out again and a new term begins. Any node that sees a higher term than its own steps down to follower at once."
+      ]
+    },
+    {
+      "heading": "Replicating a log, step by step",
+      "paragraphs": [
+        "The thing the cluster agrees on is a log: an ordered list of commands such as \"set x to 5\". Each node feeds the log, in order, into its own copy of the data, called the state machine. Same log, same order, same result on every node. An entry is committed, meaning permanent, once a majority of nodes has stored it.",
+        "A follower that is slow or down delays nothing. It is sent what it missed when it returns. If its log disagrees with the leader's, the leader's version wins and the follower's extra entries are overwritten, which is safe because those entries were never committed.",
+        "A committed entry survives a leader crash. To win an election a candidate needs votes from a majority, at least one of those voters holds the entry, and voters refuse any candidate whose log is behind their own."
+      ],
+      "example": {
+        "title": "One write through a three-node Raft cluster",
+        "lines": [
+          "1. The client sends \"set x to 5\" to the leader.",
+          "2. The leader appends the command to its own log as entry 7 of term 3. It is not yet committed.",
+          "3. The leader sends entry 7 to both followers, along with the term of entry 6.",
+          "4. Each follower checks that its own entry 6 matches, appends entry 7, writes it to disk and acknowledges.",
+          "5. One acknowledgement makes two copies out of three, a majority. The leader marks entry 7 committed, applies it and replies to the client.",
+          "6. The next heartbeat tells the followers that entry 7 is committed, and they apply it too."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "Entry 7 is committed as soon as the leader and one follower have it on disk. The slow follower does not hold up the client.",
+        "nodes": [
+          { "id": "client", "label": "Client", "column": 0 },
+          { "id": "leader", "label": "Leader", "column": 1, "note": "2 of 3 copies: committed" },
+          { "id": "f1", "label": "Follower 1", "column": 2, "note": "on disk, acknowledged" },
+          { "id": "f2", "label": "Follower 2", "column": 2, "note": "slow, catches up later" }
+        ],
+        "edges": [
+          { "from": "client", "to": "leader", "label": "set x to 5" },
+          { "from": "leader", "to": "f1", "label": "entry 7: acked" },
+          { "from": "leader", "to": "f2", "label": "entry 7: no reply" }
+        ]
+      }
+    },
+    {
+      "heading": "When the leader dies",
+      "paragraphs": [
+        "Now stop the leader of that three-node cluster in the middle of a write.",
+        "Two consequences matter in a design. Writes stall for the length of an election, usually under a few seconds. And a client that timed out cannot know whether its write was committed, so a retry must be safe to repeat: attach a unique request id and have the state machine ignore one it has already applied."
+      ],
+      "example": {
+        "title": "A leader crash, moment by moment",
+        "lines": [
+          "0 ms: the leader crashes. Entry 7 is committed. Entry 8 exists only in the dead leader's log, and its client has had no reply.",
+          "About 200 ms: follower 1's timer runs out first. It starts term 4 and asks for votes.",
+          "Follower 2 grants its vote. With its own vote, follower 1 has 2 of 3 and is leader.",
+          "The client waiting on entry 8 times out and retries against the new leader, which records the write as a fresh entry in term 4.",
+          "Later the old leader restarts, sees term 4 and becomes a follower. Its uncommitted entry 8 is discarded and replaced with the new leader's log."
+        ]
+      }
+    },
+    {
+      "heading": "Split brain and fencing",
+      "paragraphs": [
+        "Consensus picks one leader per term, but an old leader may not know it has been replaced. Suppose it freezes for 30 seconds. The others elect a successor. The old leader wakes up, still believing it is in charge, and writes to shared storage.",
+        "The defence is a fencing token: a number that goes up every time a new leader is chosen. The term works well. The leader attaches its token to every write it sends to other systems, and they refuse any write carrying a token lower than the highest they have seen.",
+        "A lease, meaning leadership that expires after a few seconds unless renewed, helps but is not enough alone: a frozen leader cannot notice that its lease ran out."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Fencing. Storage has already seen token 34 from the new leader, so the write from the old leader, still carrying 33, is refused.",
+        "nodes": [
+          { "id": "lock", "label": "Consensus cluster", "column": 0, "note": "issues rising tokens" },
+          { "id": "old", "label": "Old leader", "column": 1, "note": "frozen, then wakes up" },
+          { "id": "new", "label": "New leader", "column": 1, "note": "elected during the pause" },
+          { "id": "store", "label": "Storage", "column": 2, "note": "highest token seen: 34" }
+        ],
+        "edges": [
+          { "from": "lock", "to": "old", "label": "token 33, earlier" },
+          { "from": "lock", "to": "new", "label": "token 34, current" },
+          { "from": "old", "to": "store", "label": "write 33: refused" },
+          { "from": "new", "to": "store", "label": "write 34: accepted" }
+        ]
+      }
+    },
+    {
+      "heading": "Where you meet it: ZooKeeper and etcd",
+      "paragraphs": [
+        "Almost nobody writes their own Raft. It arrives inside other systems. Kubernetes keeps its cluster state in etcd. Kafka used ZooKeeper to elect its controller and hold its metadata, and now has Raft built in. CockroachDB and Spanner replicate each shard of data with its own consensus group.",
+        "In your own design you use a coordination service: ZooKeeper, etcd or Consul. Each is a small key-value store replicated by consensus across 3 or 5 nodes, built for a few megabytes of critical data and not for user data. It does five jobs."
+      ],
+      "points": [
+        "Leader election: instances race to create a key that vanishes when its owner's session ends. Whoever holds it is leader.",
+        "Distributed locks, with fencing tokens.",
+        "Cluster metadata: which shard lives on which server, which broker leads which partition.",
+        "Service discovery: which servers are alive and where they are.",
+        "Configuration that every server must see identically."
+      ]
+    },
+    {
+      "heading": "What it costs",
+      "paragraphs": [
+        "Every write waits for a majority to store it on disk, so it costs at least one network round trip plus a disk write. In one data centre that is a millisecond or two. The slowest member of the fastest majority sets the pace.",
+        "All writes pass through one leader, so one group handles thousands to tens of thousands of writes a second. Systems that need more run many groups, one per shard. Reads must also go through the leader to be sure of the latest value, because a follower may be behind.",
+        "And when a majority is lost, the group stops. That is the right trade for a ledger or for cluster metadata. For likes, feeds or a shopping cart, where a briefly stale value is tolerable, leaderless replication as in Cassandra or Dynamo stays available and costs less."
+      ],
+      "example": {
+        "title": "Commit latency for a five-node cluster",
+        "lines": [
+          "The leader needs 2 of its 4 followers to acknowledge, making 3 of 5.",
+          "Round trips to the followers: 1 ms, 2 ms, 40 ms and 80 ms. The last two are in another region.",
+          "The second-fastest reply arrives at 2 ms, so a write commits in about 2 ms plus disk time.",
+          "If the two nearby followers fail, the leader must wait for both distant ones: 80 ms."
+        ]
+      }
+    }
+  ],
+  "interview": {
+    "say": "I need exactly one primary per shard, so I'll elect it through etcd, which runs Raft on five nodes across three zones and survives two failures. Each new leader gets a higher term number and storage rejects writes carrying an older one, so a paused old leader can't corrupt anything. The cost is a majority round trip on every metadata write, which is acceptable because I keep it off the request path.",
+    "mid": "You know that leader election and shared configuration need a coordination service such as ZooKeeper or etcd, that it runs on an odd number of nodes, and that it needs a majority of them alive.",
+    "senior": "You explain why a majority prevents two leaders, walk through an election and a log commit, and say what the client sees during failover. You add fencing for a leader that does not know it was replaced. You place nodes across zones and state the latency consequence, keep bulk data out of the consensus group, and say when eventual consistency is the better choice.",
+    "mistakes": [
+      "Saying the standby takes over when the primary stops responding, without explaining what stops both from acting as primary.",
+      "Running two or four coordination nodes: two cannot survive any failure, and four survive no more than three do.",
+      "Putting high-volume user data through ZooKeeper or etcd, which are built for small metadata.",
+      "Assuming a lock or lease is safe on its own, with no fencing token checked by the resource it protects."
+    ]
+  },
+  "recap": [
+    "Consensus lets a group agree on one value or one ordered log while some members fail.",
+    "A decision needs a majority, and 2f + 1 nodes survive f failures, so use 3 or 5.",
+    "Raft elects one leader per term, and an entry is committed once a majority has stored it.",
+    "Fencing tokens stop a replaced leader from writing; leases alone do not.",
+    "The price is a majority round trip per write, one leader's throughput, and no writes without a majority."
+  ]
+}

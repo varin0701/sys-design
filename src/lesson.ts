@@ -272,9 +272,19 @@ export function parseAnswer(raw: string): number | null {
   return Number(match[1]) * (suffix ? MULTIPLIERS[suffix[1]] : 1);
 }
 
+/** "million objects" → 1,000,000; a unit with no such word → 1. */
+function unitMagnitude(unit: string): number {
+  const match = /^(thousand|million|billion)\b/i.exec(unit.trim());
+  return match ? MULTIPLIERS[match[1].toLowerCase()] : 1;
+}
+
 export function checkNumber(question: NumberQuestion, raw: string): NumberVerdict {
-  const value = parseAnswer(raw);
-  if (value === null) return 'invalid';
+  const typed = parseAnswer(raw);
+  if (typed === null) return 'invalid';
+  // When the unit already says "million", accept "680", "680 million" and "680,000,000" alike:
+  // an answer far above the range was written out in full, so scale it to the unit.
+  const magnitude = unitMagnitude(question.unit);
+  const value = magnitude > 1 && typed > question.max * 100 ? typed / magnitude : typed;
   if (value < question.min - TOLERANCE) return 'low';
   if (value > question.max + TOLERANCE) return 'high';
   return 'correct';

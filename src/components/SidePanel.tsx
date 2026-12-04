@@ -165,13 +165,13 @@ export function SidePanel({
         </section>
       )}
 
-      {showDrills && (
+      {showDrills && (problem.failureDrills ?? []).length > 0 && (
         <section className="side__section">
           <h2 className="panel-heading">Failure drills</h2>
           <p className="control__note">Read the question, decide on your answer, then run the drill to check it.</p>
           {drillMessage && <p className="drill-message">{drillMessage}</p>}
           <ul className="drills">
-            {problem.failureDrills.map((drill) => {
+            {(problem.failureDrills ?? []).map((drill) => {
               const active = drill.id === activeDrillId;
               return (
                 <li key={drill.id} className={`drill${active ? ' is-active' : ''}`}>

@@ -1,0 +1,125 @@
+{
+  "id": "rate-limiter",
+  "title": "Design a Rate Limiter",
+  "summary": "A component that caps how many requests each client may send to an API in a period of time, and turns away the rest.",
+  "notesChapter": 4,
+  "scale": {
+    "readWriteRatio": 100,
+    "designTrafficRps": 11600,
+    "given": [
+      "The API receives about 1 billion requests a day.",
+      "10 million active clients.",
+      "A typical rule: 100 requests per minute per client.",
+      "One counter takes about 100 bytes."
+    ],
+    "notes": [
+      "1 billion requests ÷ 86,400 seconds ≈ 11,600 req/s, and every one passes through the limiter.",
+      "10 million counters × 100 bytes = 1 GB, which fits in memory on one machine.",
+      "100 requests a minute is about 1.7 tokens a second per client."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a rate limiter for an API.",
+    "difficulty": "Core",
+    "topics": ["Algorithms", "Shared state", "Middleware"],
+    "clarify": [
+      { "ask": "Is this on the client or the server?", "answer": "Server-side, protecting our APIs." },
+      { "ask": "What do we limit by?", "answer": "It should be flexible: user ID, IP address or API key, set by rules." },
+      { "ask": "What scale are we at?", "answer": "About 1 billion API requests a day from 10 million active clients, across many API servers." },
+      { "ask": "A separate service, or code inside the application?", "answer": "Your call. Say why." },
+      { "ask": "What should a limited client see?", "answer": "A clear error that tells them they have been limited and when they can retry." },
+      { "ask": "How exact must the limit be?", "answer": "Letting a few extra requests through in a rare race is tolerable. Slowing down every request is not." }
+    ],
+    "functional": [
+      { "text": "Limit requests per client by configurable rules (per user, IP address or API key).", "keywords": ["limit", "throttl", "rule", "per user", "per ip", "api key"] },
+      { "text": "Turn away requests over the limit with a clear response (HTTP 429).", "keywords": ["429", "reject", "block", "drop", "too many"] },
+      { "text": "Work across many servers with one shared count per client.", "keywords": ["distributed", "across", "shared", "multiple servers", "many servers", "cluster"] },
+      { "text": "Tell clients their remaining quota and when to retry.", "keywords": ["header", "retry", "remaining", "quota"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Adds very little latency to each request.", "keywords": ["latency", "fast", "ms", "overhead", "quick"] },
+      { "text": "Fault tolerant: if the limiter breaks, the API keeps working.", "keywords": ["availab", "fault", "fail open", "fail-open", "reliab", "resilien"] },
+      { "text": "Uses little memory per client.", "keywords": ["memory", "space", "footprint"], "must": false },
+      { "text": "Accurate enough: it doesn't let through much more than the limit.", "keywords": ["accura", "correct", "exact", "precise", "consisten"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "The API gets 1 billion requests a day. About how many per second must the limiter check?",
+        "unit": "req/s",
+        "min": 10000,
+        "max": 13000,
+        "hint": "Divide by 86,400 seconds in a day (or by 100,000 for a quick answer).",
+        "working": "1,000,000,000 ÷ 86,400 ≈ 11,600 requests per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "One counter per client at about 100 bytes, for 10 million clients. How much memory, in gigabytes?",
+        "unit": "GB",
+        "min": 0.8,
+        "max": 1.2,
+        "hint": "10 million × 100 bytes. One gigabyte is a billion bytes.",
+        "working": "10,000,000 × 100 bytes = 1 billion bytes = 1 GB. It fits in memory on one machine."
+      },
+      {
+        "kind": "number",
+        "prompt": "The rule is 100 requests per minute. With a token bucket, about how many tokens are added per second?",
+        "unit": "tokens/s",
+        "min": 1.5,
+        "max": 1.8,
+        "hint": "Spread 100 tokens evenly over 60 seconds.",
+        "working": "100 ÷ 60 ≈ 1.7 tokens per second."
+      }
+    ],
+    "api": [
+      { "text": "Requests over the limit get HTTP 429 Too Many Requests.", "keywords": ["429"] },
+      { "text": "Response headers carry the limit, what remains, and when to retry.", "keywords": ["header", "retry-after", "retry after", "remaining", "x-ratelimit"] },
+      { "text": "Rules are configuration, not code: for example 100 requests per minute per user on one endpoint.", "keywords": ["rule", "config", "per minute", "per second"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "The limiter runs as middleware or in the API gateway, in front of the API servers.", "keywords": ["middleware", "gateway", "proxy", "in front"], "why": "Limited requests are stopped before they cost the API anything." },
+        { "text": "Counters live in a shared in-memory store such as Redis.", "keywords": ["redis", "in-memory", "in memory", "memcache", "shared store", "cache"], "why": "Every limiter node must see the same count, and a disk lookup per request would be too slow." },
+        { "text": "Allowed requests continue to the API; the rest get a 429.", "keywords": ["429", "reject", "forward", "pass", "allow"], "why": "This is the whole decision the limiter makes." },
+        { "text": "Rules are loaded from configuration and cached by the limiter.", "keywords": ["rule", "config"], "must": false, "why": "Limits change without a deploy." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Which algorithm do you use, and what is its weakness? Compare it with one alternative.",
+        "points": [
+          { "text": "Names and explains an algorithm: token bucket, leaky bucket, fixed window, sliding window log or sliding window counter.", "keywords": ["token bucket", "leaky", "fixed window", "sliding"] },
+          { "text": "States a trade-off: a fixed window lets a double burst through at the boundary; a sliding log is exact but memory-hungry; a token bucket permits bursts.", "keywords": ["burst", "boundary", "edge", "memory", "accura", "trade"] },
+          { "text": "Compares it with a second algorithm.", "keywords": ["compare", "versus", "vs", "whereas", "alternative", "instead"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Two requests from the same client reach two limiter nodes at the same moment. What goes wrong, and how do you fix it?",
+        "points": [
+          { "text": "A race: both read the same count, and both let their request through.", "keywords": ["race", "both", "same count", "concurren", "same time"] },
+          { "text": "Make the update atomic in the store (an increment or a script) instead of read-then-write.", "keywords": ["atomic", "incr", "lua", "lock", "transaction", "sorted set"] },
+          { "text": "All nodes use one shared store, so there are no per-node counts to keep in step.", "keywords": ["shared", "central", "one store", "single store", "sync", "sticky"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The store holding the counters becomes unreachable. What does the rate limiter do?",
+        "points": [
+          { "text": "Chooses between failing open (let requests through) and failing closed (block them), and says why.", "keywords": ["fail open", "fail-open", "fail closed", "fail-closed", "let requests through", "let through", "allow all", "block all"] },
+          { "text": "Usually fail open, so a limiter outage does not become an API outage.", "keywords": ["open", "keep working", "availab", "outage"], "must": false },
+          { "text": "A simple local limit on each node as a fallback.", "keywords": ["local", "in-memory", "in memory", "fallback", "per node"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A legitimate customer suddenly sends ten times their usual traffic. How should the system behave?",
+        "points": [
+          { "text": "They are limited with 429s and retry information, and nobody else is affected.", "keywords": ["429", "retry", "limit", "throttl", "reject"] },
+          { "text": "Limits differ by customer or plan, so theirs can be raised on purpose.", "keywords": ["tier", "plan", "quota", "raise", "increase", "per customer", "per-customer"], "must": false },
+          { "text": "A burst allowance (token bucket) absorbs short spikes.", "keywords": ["burst", "token bucket", "spike"], "must": false }
+        ]
+      }
+    ]
+  }
+}

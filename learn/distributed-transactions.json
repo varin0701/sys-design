@@ -1,0 +1,179 @@
+{
+  "id": "distributed-transactions",
+  "track": "patterns",
+  "group": "Staying correct and available",
+  "order": 23,
+  "title": "Distributed transactions: two-phase commit, sagas and TC/C",
+  "summary": "Make a change that spans several databases behave as all-or-nothing, and know exactly what happens when it fails halfway.",
+  "minutes": 15,
+  "notesChapters": [26, 27, 22],
+  "usedIn": ["digital-wallet", "payment-system", "hotel-reservation"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Moving $100 from Alice to Bob is two changes: take 100 from one balance, add 100 to another. Inside one database a transaction wraps both. A transaction is a group of changes that either all take effect or none do, and the database guarantees that even if it crashes halfway.",
+        "At scale the two balances stop living in the same place. Accounts are split across many database servers, called shards, so Alice may be on database 1 and Bob on database 2. Or the steps belong to different services with their own databases: orders, payments, inventory. No single database sees both changes, so none can wrap them.",
+        "Done naively, the debit succeeds, the credit fails, and $100 has vanished. A distributed transaction is any technique for making changes on several databases behave as all-or-nothing. There are three to know."
+      ]
+    },
+    {
+      "heading": "Two-phase commit",
+      "paragraphs": [
+        "Two-phase commit, or 2PC, adds a coordinator that drives the databases, called participants, through two rounds.",
+        "In the prepare phase the coordinator asks each participant to do the work, write it to disk, keep the affected rows locked and vote. A yes vote is a promise that this participant can commit whatever happens next, even after a restart. In the commit phase, if every vote was yes, the coordinator records the decision and tells everyone to commit. On any no, or any timeout, it tells everyone to abort.",
+        "The result is a true atomic transaction, and nobody ever sees half of it. The weakness is the gap between the phases. A participant that has voted yes can neither commit nor abort on its own. If the coordinator crashes at that moment, the rows stay locked until it returns, and every other transaction that touches them waits. This is the blocking problem.",
+        "2PC is also slow, because locks are held across two network round trips. It needs every participant to be up and to support the protocol. A third-party payment provider will not."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Two-phase commit. Both databases prepare and hold their locks until the coordinator sends its decision. If the coordinator dies in between, they wait.",
+        "nodes": [
+          { "id": "coord", "label": "Coordinator", "column": 0, "note": "records the decision" },
+          { "id": "db1", "label": "Database 1", "column": 1, "note": "Alice 500 to 400, locked" },
+          { "id": "db2", "label": "Database 2", "column": 1, "note": "Bob 50 to 150, locked" }
+        ],
+        "edges": [
+          { "from": "coord", "to": "db1", "label": "prepare, commit" },
+          { "from": "coord", "to": "db2", "label": "prepare, commit" }
+        ]
+      }
+    },
+    {
+      "heading": "Try-confirm/cancel",
+      "paragraphs": [
+        "Try-confirm/cancel, written TC/C, keeps the two rounds but moves them out of the database and into the application. Each round is an ordinary local transaction that commits immediately, so no locks are held in between.",
+        "Each service offers three operations. Try reserves what is needed. Confirm completes the work. Cancel undoes the reservation. The coordinator calls Try everywhere, then Confirm everywhere if all succeeded, or Cancel everywhere if any failed.",
+        "For the transfer, Try takes $100 from Alice and does nothing to Bob. Confirm adds $100 to Bob. Cancel gives the $100 back to Alice. The order matters: money is taken before it is given, so in the in-between state $100 is missing from view and nobody can spend money that might be reversed.",
+        "The cost is in the code. Every service needs three operations where it had one, the in-between state is visible to other readers, and Confirm and Cancel must be retried until they succeed."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "TC/C for the transfer. Each box is its own committed local transaction, and exactly one of Confirm or Cancel follows the Try.",
+        "nodes": [
+          { "id": "try", "label": "Try", "column": 0, "note": "Alice 500 to 400" },
+          { "id": "confirm", "label": "Confirm", "column": 1, "note": "Bob 50 to 150" },
+          { "id": "cancel", "label": "Cancel", "column": 1, "note": "Alice 400 back to 500" }
+        ],
+        "edges": [
+          { "from": "try", "to": "confirm", "label": "every Try succeeds" },
+          { "from": "try", "to": "cancel", "label": "any Try fails" }
+        ]
+      }
+    },
+    {
+      "heading": "Sagas",
+      "paragraphs": [
+        "A saga drops the two rounds. It is a sequence of local transactions, each committed on its own, run one after another. Every step has a compensating action: a new transaction that reverses its effect, as a refund reverses a charge. If step three fails, the saga runs the compensations for step two and then step one.",
+        "Something has to decide what runs next. In choreography, each service publishes an event when it finishes and the next service reacts to it. There is no central part to fail, but the workflow is spread across services and hard to follow or change.",
+        "In orchestration, one coordinator service calls each step in turn and records progress in its own database. That is one more service to run, and in return the whole flow can be read, monitored and resumed in one place. For money, orchestration is the usual choice."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "An orchestrated saga for an order. Step 3 fails, so the orchestrator runs the compensating action for step 2 and then for step 1.",
+        "nodes": [
+          { "id": "orch", "label": "Orchestrator", "column": 0, "note": "progress in its own table" },
+          { "id": "s1", "label": "1. Reserve stock", "column": 1, "note": "undo: release the stock" },
+          { "id": "s2", "label": "2. Charge card", "column": 1, "note": "undo: refund" },
+          { "id": "s3", "label": "3. Book delivery", "column": 1, "note": "fails" }
+        ],
+        "edges": [
+          { "from": "orch", "to": "s1", "label": "done, undone last" },
+          { "from": "orch", "to": "s2", "label": "done, undone first" },
+          { "from": "orch", "to": "s3", "label": "refused" }
+        ]
+      }
+    },
+    {
+      "heading": "Worked example: $100 between two databases",
+      "paragraphs": [
+        "Here is the transfer as an orchestrated saga. Alice has $500 on database 1 and Bob has $50 on database 2, $550 in total. The transfer has a unique id, T1, which travels with every step."
+      ],
+      "example": {
+        "title": "The transfer when nothing fails",
+        "lines": [
+          "1. The orchestrator writes \"T1: started\" to its status table.",
+          "2. Database 1, in one local transaction: Alice 500 to 400, and T1 recorded as applied.",
+          "3. The orchestrator writes \"T1: debit done\".",
+          "4. Database 2, in one local transaction: Bob 50 to 150, and T1 recorded as applied.",
+          "5. The orchestrator writes \"T1: complete\" and answers the client.",
+          "Between steps 2 and 4 the balances add up to $450. The other $100 is in flight. Afterwards they add up to $550 again."
+        ]
+      }
+    },
+    {
+      "heading": "What happens at each failure",
+      "paragraphs": [
+        "The same transfer can break in five places. Each has a defined response, and none of them leaves the $100 lost."
+      ],
+      "table": {
+        "columns": ["Failure", "State left behind", "What happens next"],
+        "rows": [
+          ["Debit refused: not enough money", "Nothing changed", "Mark T1 failed. Nothing to undo."],
+          ["Orchestrator crashes between steps 2 and 3", "Alice 400, Bob 50", "On restart it finds \"started\" and sends the debit again. Database 1 has T1 recorded and ignores it. The saga continues."],
+          ["Credit times out, result unknown", "Bob at 50 or 150", "Send the credit again with id T1. Database 2 ignores it if T1 was already applied."],
+          ["Credit refused for good: account closed", "Alice 400, Bob 50", "Compensate by adding 100 back to Alice. Mark T1 failed."],
+          ["The compensation fails", "Alice 400, Bob 50", "Retry until it succeeds, and alert a person if it keeps failing."]
+        ]
+      }
+    },
+    {
+      "heading": "What makes them safe",
+      "paragraphs": [
+        "What sagas and TC/C do not give is isolation: another request can read Alice's balance in mid-transfer. Where that matters, show the money as held or pending, not gone.",
+        "What they do give depends on a few mechanisms, and all three approaches need them."
+      ],
+      "points": [
+        "Idempotency, meaning a step is safe to repeat: every step carries the transaction id, and each database records the ids it has applied in the same local transaction as the change.",
+        "A durable status record, so a restarted coordinator knows where each transaction stood.",
+        "Retries after every timeout, because a timeout says nothing about whether the step ran.",
+        "Ordering: take before giving, and put steps that cannot be undone, such as a bank payout or an email, last.",
+        "Out-of-order messages: if a Cancel arrives before its Try, record it and reject the Try when it turns up.",
+        "Reconciliation: a scheduled job that compares the databases and flags any transfer with only one side."
+      ]
+    },
+    {
+      "heading": "Choosing between them",
+      "paragraphs": [
+        "2PC gives the strongest guarantee and the worst availability, and needs databases that support it. TC/C and sagas work with any database that has local transactions, and give up isolation. Between those two, TC/C can make its Try calls in parallel, so it is quicker with many participants. A saga is simpler when the steps have a natural order."
+      ],
+      "table": {
+        "columns": ["Property", "2PC", "TC/C", "Saga"],
+        "rows": [
+          ["Run by", "The databases", "Application code", "Application code"],
+          ["Locks held between steps", "Yes", "No", "No"],
+          ["Half-done state visible", "No", "Yes", "Yes"],
+          ["Steps run", "In parallel", "In parallel", "One after another"],
+          ["On failure", "Abort before commit", "Cancel the reservations", "Compensate in reverse"],
+          ["Fits", "Shards of one database, short transactions", "Fast transfers across services", "Long workflows, third-party steps"]
+        ]
+      }
+    },
+    {
+      "heading": "When to avoid one altogether",
+      "paragraphs": [
+        "The cheapest distributed transaction is the one you do not need. If two rows must always change together, try to keep them in the same database. Choose the shard key so that related data lands on one shard: a hotel's rooms and its reservations can both be sharded by hotel id, and a booking stays a local transaction.",
+        "Some databases, such as Spanner and CockroachDB, offer transactions across shards. They run two-phase commit internally over replicated groups, so losing one coordinator machine does not leave the others blocked. You pay in write latency.",
+        "At low volume, one database is enough. A million payments a day is about 12 a second, far below what one relational database handles. Bring in these patterns when sharding or service boundaries force them."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "The two accounts are on different shards, so one database transaction can't cover the transfer. I'll run it as an orchestrated saga: debit first, then credit, each a local transaction that carries the transfer id so retries are idempotent, with the orchestrator's progress stored durably so it can resume after a crash. If the credit can't be completed I refund the debit, and a nightly reconciliation catches anything that slips through.",
+    "mid": "You notice that the operation spans two databases and cannot be one transaction. You name two-phase commit and sagas, and can describe a compensating action.",
+    "senior": "You compare 2PC, TC/C and sagas on locking, isolation and availability, and pick one for a stated reason. You walk through each failure point: a crash between steps, a timeout with an unknown outcome, a compensation that fails. You make every step idempotent, persist the coordinator's state, put irreversible steps last and add reconciliation. You also ask whether a different shard key would remove the problem.",
+    "mistakes": [
+      "Writing to two databases one after the other and treating that as atomic.",
+      "Proposing two-phase commit across independent services or outside providers without mentioning blocking, or that all of them must support it.",
+      "Describing only a saga's successful path, with no compensation and no answer for a compensation that fails.",
+      "Retrying steps that are not idempotent, which moves the money twice."
+    ]
+  },
+  "recap": [
+    "One database transaction cannot span shards or services, so atomicity has to be built.",
+    "2PC is atomic and isolated, but holds locks and blocks if the coordinator fails after prepare.",
+    "TC/C reserves, then confirms or cancels, with every phase a local transaction.",
+    "A saga runs local transactions in sequence and compensates in reverse on failure.",
+    "Idempotent steps, durable coordinator state and reconciliation are what make any of them safe."
+  ]
+}

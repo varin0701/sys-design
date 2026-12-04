@@ -1,0 +1,134 @@
+{
+  "id": "web-crawler",
+  "title": "Design a Web Crawler",
+  "summary": "A program that starts from a set of seed URLs, downloads web pages and follows their links, collecting pages for a search engine to index.",
+  "notesChapter": 9,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 400,
+    "given": [
+      "Crawl 1 billion pages a month, for search engine indexing.",
+      "HTML only. An average page is about 500 KB.",
+      "Pages are stored for 5 years.",
+      "Pages with duplicate content are ignored.",
+      "Be polite: never send a burst of requests to one site."
+    ],
+    "notes": [
+      "1 billion pages ÷ (30 × 86,400 s) ≈ 390 pages/s, call it 400. Allow about twice that at peak.",
+      "1 billion × 500 KB = 500 TB of pages a month.",
+      "500 TB × 12 months × 5 years = 30,000 TB = 30 PB."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a web crawler.",
+    "difficulty": "Core",
+    "topics": ["URL frontier", "Politeness", "Deduplication"],
+    "clarify": [
+      { "ask": "What is the crawler for?", "answer": "Search engine indexing." },
+      { "ask": "How many pages does it collect?", "answer": "1 billion pages a month." },
+      { "ask": "Which content types?", "answer": "HTML only for now, but adding other types later should be easy." },
+      { "ask": "Do we need to pick up pages that are new or have changed?", "answer": "Yes, both newly added and edited pages." },
+      { "ask": "Do we store the pages, and for how long?", "answer": "Yes, for up to 5 years." },
+      { "ask": "How big is a page?", "answer": "Assume about 500 KB on average." },
+      { "ask": "What about pages with the same content?", "answer": "Ignore duplicates." },
+      { "ask": "How hard may we hit a single site?", "answer": "Be polite: obey robots.txt and never send a burst of requests to one host." }
+    ],
+    "functional": [
+      { "text": "Starting from seed URLs, download pages and follow their links to discover more.", "keywords": ["seed", "download", "fetch", "follow", "links", "discover"] },
+      { "text": "Store the downloaded HTML, for up to 5 years, for the indexer to use.", "keywords": ["store", "storage", "save", "persist", "5 years", "five years"] },
+      { "text": "Skip URLs already visited and pages whose content is a duplicate.", "keywords": ["duplicate", "dedup", "already visited", "already seen", "seen before", "same content"] },
+      { "text": "Recrawl pages to pick up new and edited content.", "keywords": ["recrawl", "re-crawl", "fresh", "edited", "updated", "revisit", "new pages"], "must": false },
+      { "text": "HTML only for now, with room to add other content types.", "keywords": ["html only", "html-only", "content type", "extens", "plug"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Scalable: downloads run in parallel across many machines.", "keywords": ["scal", "parallel", "distributed", "billion", "horizontal"] },
+      { "text": "Polite: it limits how often it requests from any one host and obeys robots.txt.", "keywords": ["polite", "robots", "rate limit", "per host", "per-host", "overwhelm", "delay"] },
+      { "text": "Robust: it survives malformed HTML, unresponsive servers, spider traps and its own crashes.", "keywords": ["robust", "malformed", "bad html", "trap", "crash", "fault", "timeout", "resilien"] },
+      { "text": "Extensible: a new content type can be added with little change.", "keywords": ["extens", "plug", "modul", "new content type"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "The crawler must download 1 billion pages in a 30-day month. About how many pages per second?",
+        "unit": "pages/s",
+        "min": 340,
+        "max": 450,
+        "hint": "30 days × 86,400 seconds is about 2.6 million seconds.",
+        "working": "30 × 86,400 = 2,592,000 seconds. 1,000,000,000 ÷ 2,592,000 ≈ 390 pages per second, usually rounded to 400."
+      },
+      {
+        "kind": "number",
+        "prompt": "1 billion pages a month at about 500 KB each. About how much storage per month, in terabytes?",
+        "unit": "TB",
+        "min": 430,
+        "max": 580,
+        "hint": "1 billion × 500 KB. One terabyte is a billion kilobytes.",
+        "working": "1,000,000,000 × 500 KB = 500 billion KB = 500 TB a month."
+      },
+      {
+        "kind": "number",
+        "prompt": "At 500 TB a month, with pages kept for 5 years, about how much storage in total, in petabytes?",
+        "unit": "PB",
+        "min": 26,
+        "max": 35,
+        "hint": "5 years is 60 months. One petabyte is 1,000 terabytes.",
+        "working": "500 TB × 12 × 5 = 30,000 TB = 30 PB."
+      }
+    ],
+    "api": [
+      { "text": "The input is a list of seed URLs plus crawl settings, such as allowed content types and the politeness delay.", "keywords": ["seed", "start url", "starting url", "crawl settings", "config"] },
+      { "text": "The output is the stored pages, each with its URL, fetch time and content hash, for the indexer to read.", "keywords": ["output", "indexer", "stored pages", "content store", "metadata", "content hash", "fetch time"] },
+      { "text": "Inside, the frontier offers two calls: add a URL with a priority, and get the next URL to download.", "keywords": ["frontier", "enqueue", "dequeue", "add a url", "next url", "addurl", "nexturl"], "must": false },
+      { "text": "A status view reports pages per second, queue depth and error rates.", "keywords": ["status", "metric", "monitor", "queue depth", "error rate", "pages per second"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A URL frontier holds the URLs waiting to be downloaded, starting with the seed URLs.", "keywords": ["frontier", "queue", "waiting to be downloaded", "to-do", "kafka"], "why": "It separates finding URLs from fetching them, and it decides what is fetched next, which is where priority and politeness are applied." },
+        { "text": "HTML downloader workers fetch the pages, using a DNS resolver with a cache and obeying robots.txt.", "keywords": ["downloader", "fetcher", "worker", "dns", "robots"], "why": "Fetching is the slow, network-bound step, so it is the part spread over many machines." },
+        { "text": "Content storage keeps the downloaded HTML, mostly on disk.", "keywords": ["content stor", "object stor", "blob", "s3", "disk", "hdfs", "bigtable"], "why": "Five years of pages is about 30 PB, far too much to hold in memory." },
+        { "text": "A URL extractor pulls the links out of each page, a filter drops unwanted ones, and a 'URL seen?' check adds only new URLs to the frontier.", "keywords": ["url seen", "extract", "filter", "bloom", "visited", "already seen", "seen before"], "why": "Without the check, the crawler would fetch the same pages again and again and could loop for ever." },
+        { "text": "A content parser checks each page, and a 'content seen?' step compares its hash with pages already stored.", "keywords": ["parse", "content seen", "hash", "checksum", "fingerprint", "duplicate content"], "must": false, "why": "The same content often sits at many URLs, and comparing hashes is far cheaper than comparing whole pages." },
+        { "text": "The crawl is breadth-first, not depth-first.", "keywords": ["bfs", "breadth", "level by level", "fifo"], "must": false, "why": "Depth-first can go very deep into one site, while breadth-first with a queue spreads the crawl across the web." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "How does the URL frontier stay polite to each site while still fetching the most important pages first?",
+        "points": [
+          { "text": "Politeness: all of a host's URLs go to one queue, each queue is read by one worker, and the worker waits between downloads, so a host gets one request at a time.", "keywords": ["per host", "per-host", "same host", "one queue", "delay", "mapping", "back queue", "one request at a time"] },
+          { "text": "Priority: a prioritiser scores each URL, for example by PageRank or update frequency, and URLs from high-priority queues are picked more often.", "keywords": ["priorit", "pagerank", "front queue", "score", "rank"] },
+          { "text": "The two are chained: front queues handle priority and feed the back queues that handle politeness.", "keywords": ["front queue", "back queue", "two stage", "two-stage", "two level", "chain", "feed"], "must": false },
+          { "text": "Freshness: pages are recrawled according to how often they change and how important they are.", "keywords": ["fresh", "recrawl", "re-crawl", "revisit", "update history", "how often they change"], "must": false }
+        ]
+      },
+      {
+        "prompt": "How do you avoid downloading the same thing twice, and avoid getting stuck in a spider trap?",
+        "points": [
+          { "text": "Each extracted URL is checked against the set of URLs already visited, held in a bloom filter or hash table, before it joins the frontier.", "keywords": ["bloom", "hash table", "hash set", "visited", "url seen", "seen set"] },
+          { "text": "Each page's content is hashed and compared with the hashes of stored pages, because different URLs often serve the same content.", "keywords": ["hash+content", "hash+page", "checksum", "fingerprint", "content seen", "simhash"] },
+          { "text": "Spider traps are limited by capping URL length and crawl depth for each site, and by blacklisting sites found to be traps.", "keywords": ["url length", "max length", "maximum length", "depth", "blacklist", "blocklist", "exclude", "budget"] },
+          { "text": "URLs are normalised first, so that two spellings of the same address count as one.", "keywords": ["normal", "canonical", "lowercase", "trailing slash"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A site responds very slowly or stops responding. What happens to the crawler?",
+        "points": [
+          { "text": "Each download has a short timeout, after which the worker gives up and moves on.", "keywords": ["timeout", "time out", "gives up", "give up", "abandon", "deadline"] },
+          { "text": "The slow host holds up only its own queue, and its URLs are retried later with a growing delay.", "keywords": ["own queue", "per host", "per-host", "isolat", "other hosts", "retry later", "retried later", "backoff"] },
+          { "text": "A host that keeps failing is skipped for a while.", "keywords": ["skip", "drop", "blacklist", "blocklist", "circuit", "keeps failing"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A downloader machine crashes in the middle of a crawl. What happens to the URLs it was working on?",
+        "points": [
+          { "text": "The frontier is kept on disk, and a URL handed to a worker but never acknowledged is given out again.", "keywords": ["disk", "persist", "durable", "ack", "given out again", "redeliver", "requeue", "checkpoint"] },
+          { "text": "Hosts are assigned to downloaders by consistent hashing, so the dead machine's hosts move to the others with little reshuffling.", "keywords": ["consistent hash", "reassign", "rebalanc", "other workers", "another worker", "take over", "takes over"] },
+          { "text": "Fetching a page twice is harmless, because the content check stores a duplicate only once.", "keywords": ["twice", "harmless", "idempot", "dedup", "duplicate", "only once"], "must": false }
+        ]
+      }
+    ]
+  }
+}

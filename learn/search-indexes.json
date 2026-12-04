@@ -1,0 +1,180 @@
+{
+  "id": "search-indexes",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 14,
+  "title": "Search: tries and inverted indexes",
+  "summary": "Answer prefix queries from a trie that stores the best completions at every node, and word queries from an inverted index that maps each word to the documents containing it.",
+  "minutes": 14,
+  "notesChapters": [13, 23],
+  "usedIn": ["search-autocomplete", "distributed-email"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Databases are good at exact lookups: fetch the row whose id is 42. Search asks something different. Autocomplete wants the most popular queries that start with what has been typed so far. Full-text search wants the documents that contain certain words, anywhere in their text.",
+        "A normal database index does neither well. Finding rows that contain the word \"hotel\" by pattern matching reads every row. A sorted index can find strings that start with \"ho\", but it returns them in alphabetical order, not by popularity, and a short prefix can match millions.",
+        "The speed required is unforgiving. Autocomplete fires on nearly every keystroke. 10 million daily users making 10 searches of 20 characters each send 2 billion requests a day, about 23,000 a second, and each must come back within roughly 100 ms to feel instant. Two purpose-built structures do the work: a trie for prefixes and an inverted index for words."
+      ]
+    },
+    {
+      "heading": "Prefix search with a trie",
+      "paragraphs": [
+        "A trie, or prefix tree, stores strings by their characters. The root is the empty string. Each step down adds one character, so every node stands for a prefix and every stored query is a path from the root. Queries that begin the same way share the start of their path. Each complete query also records how often it has been searched.",
+        "To suggest completions for \"te\", walk two steps to the node for \"te\", then collect every query beneath it and keep the most searched. The walk is quick. The collecting is not: beneath a one-letter prefix there may be millions of queries, and one-letter prefixes are the ones typed most often."
+      ]
+    },
+    {
+      "heading": "Storing the top results at every node",
+      "paragraphs": [
+        "The fix is to do the collecting in advance. Every node stores the top few completions for its prefix, usually five. A lookup becomes: walk to the node and return its list. Nothing below it is visited.",
+        "Once every prefix has a ready-made answer, the tree shape hardly matters at query time. The trie can be kept as a key-value table from prefix to list, in memory on the query servers or in a store such as Redis, and each keystroke is one lookup.",
+        "The costs are memory, since a popular query is repeated in the list of each of its prefixes, and slow updates, since changing one query's count can change the lists of all its ancestors. Capping prefixes at about 50 characters bounds the depth."
+      ],
+      "example": {
+        "title": "Typing \"te\" against the trie in the figure",
+        "lines": [
+          "\"t\": read the node for t. Its stored list is to (60), tea (40).",
+          "\"te\": read the node for te. Its stored list is tea (40), ten (25).",
+          "Without stored lists, \"t\" would visit all six nodes beneath it and sort five queries. In a real trie that is millions of nodes."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "A trie holding five queries: to (60 searches), tea (40), top (30), ten (25) and toy (14). Each prefix node stores its two best completions, so answering \"t\" never visits the nodes beneath it.",
+        "nodes": [
+          { "id": "t", "label": "t", "column": 0, "note": "top 2: to 60, tea 40" },
+          { "id": "te", "label": "te", "column": 1, "note": "top 2: tea 40, ten 25" },
+          { "id": "to", "label": "to", "column": 1, "note": "top 2: to 60, top 30" },
+          { "id": "tea", "label": "tea", "column": 2, "note": "40 searches" },
+          { "id": "ten", "label": "ten", "column": 2, "note": "25 searches" },
+          { "id": "top", "label": "top", "column": 2, "note": "30 searches" },
+          { "id": "toy", "label": "toy", "column": 2, "note": "14 searches" }
+        ],
+        "edges": [
+          { "from": "t", "to": "te", "label": "e" },
+          { "from": "t", "to": "to", "label": "o" },
+          { "from": "te", "to": "tea", "label": "a" },
+          { "from": "te", "to": "ten", "label": "n" },
+          { "from": "to", "to": "top", "label": "p" },
+          { "from": "to", "to": "toy", "label": "y" }
+        ]
+      }
+    },
+    {
+      "heading": "Rebuilding the trie offline",
+      "paragraphs": [
+        "The counts come from what people search for, but the trie is not updated on each search. That would mean thousands of writes a second into a structure tuned for reads, and the top suggestions for most prefixes barely change from one day to the next.",
+        "So it is rebuilt in the background. Every search is appended to a log. A batch job adds the log up into a table of query and count, typically weekly for a general search box. Workers build a fresh trie from that table and save it, and the query servers switch to the new copy. A product where trends matter, such as news, shortens the cycle to hours or minutes, or gives recent searches extra weight.",
+        "A filter in front of the results strips suggestions that must not appear, such as abuse, without waiting for the next build. Browsers also cache suggestions for a while, so a repeated prefix never reaches the servers."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The write path for autocomplete runs offline. Query servers only ever read a finished trie.",
+        "nodes": [
+          { "id": "logs", "label": "Search logs", "column": 0, "note": "append-only" },
+          { "id": "agg", "label": "Aggregator", "column": 1, "note": "query and weekly count" },
+          { "id": "build", "label": "Trie builder", "column": 2, "note": "computes top 5 per node" },
+          { "id": "store", "label": "Trie store", "column": 3, "note": "prefix to top 5" },
+          { "id": "query", "label": "Query servers", "column": 4, "note": "serve from memory" }
+        ],
+        "edges": [
+          { "from": "logs", "to": "agg" },
+          { "from": "agg", "to": "build" },
+          { "from": "build", "to": "store" },
+          { "from": "store", "to": "query", "label": "load" }
+        ]
+      }
+    },
+    {
+      "heading": "Full-text search with an inverted index",
+      "paragraphs": [
+        "Full-text search begins by breaking each document into tokens: lower-cased words, with very common ones such as \"to\" and \"in\" dropped, and often with endings trimmed so that \"flights\" matches \"flight\". An inverted index then maps each token to the sorted list of documents that contain it, called its posting list. It is inverted because it runs from word to document, the opposite of the document itself.",
+        "Take three listings: 1 is \"Cheap flights to Paris\", 2 is \"Paris hotel deals\" and 3 is \"Cheap hotel in Rome\". The table shows the index they produce.",
+        "A query is tokenised the same way. The engine fetches the posting list for each word and intersects them, which takes one pass because the lists are sorted. It then scores the surviving documents, giving more weight to rare words and repeated matches, and returns the best few. The work depends on the length of the lists, not on how many documents are stored."
+      ],
+      "table": {
+        "columns": ["Token", "Posting list"],
+        "rows": [
+          ["cheap", "1, 3"],
+          ["flight", "1"],
+          ["paris", "1, 2"],
+          ["hotel", "2, 3"],
+          ["deal", "2"],
+          ["rome", "3"]
+        ]
+      },
+      "example": {
+        "title": "Answering the query \"cheap hotel\"",
+        "lines": [
+          "cheap gives 1, 3. hotel gives 2, 3.",
+          "Intersect the two lists: only document 3 is in both.",
+          "For \"cheap OR hotel\" the lists are merged instead: 1, 2, 3, with 3 ranked first because it matches both words."
+        ]
+      }
+    },
+    {
+      "heading": "Keeping the index up to date",
+      "paragraphs": [
+        "A search index is a second copy of data whose source of truth is the main database. The app writes to the database, a change event goes onto a queue such as Kafka, and an indexer consumes it and updates the index. Search therefore lags the database, usually by a second or so. If the index is lost, or its format must change, it is rebuilt from the database.",
+        "Inside the engine, posting lists are not edited in place. Lucene, the library beneath Elasticsearch and Solr, collects new documents in memory and writes them out as small immutable files called segments. Elasticsearch does this about once a second by default. A delete only marks the document as removed, an update is a delete plus an add, and a background task merges small segments into larger ones and drops the removed entries."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The index is fed from the database through a queue. Writes never go to the search index directly, and searches never go to the database.",
+        "nodes": [
+          { "id": "app", "label": "App server", "column": 0 },
+          { "id": "db", "label": "Database", "column": 1, "note": "source of truth" },
+          { "id": "index", "label": "Search index", "column": 1, "note": "a second or so behind" },
+          { "id": "queue", "label": "Queue", "column": 2, "note": "change events" },
+          { "id": "indexer", "label": "Indexer", "column": 2, "note": "tokenises documents" }
+        ],
+        "edges": [
+          { "from": "app", "to": "db", "label": "1. write" },
+          { "from": "db", "to": "queue", "label": "2. change event" },
+          { "from": "queue", "to": "indexer", "label": "3. consume" },
+          { "from": "indexer", "to": "index", "label": "4. update" },
+          { "from": "app", "to": "index", "label": "search" }
+        ]
+      }
+    },
+    {
+      "heading": "Sharding a search index",
+      "paragraphs": [
+        "An index too large for one machine is split into shards. The usual split is by document: each shard holds a complete inverted index for its share of the documents. A query cannot know which shard holds the matches, so it goes to all of them, each returns its best results, and a coordinator merges them. This is called scatter-gather. It adds capacity, but every query touches every shard and waits for the slowest.",
+        "When each search is confined to one owner, as in email, shard by that owner. All of a user's mail is indexed on one shard, and a search goes to that shard alone.",
+        "A trie is sharded by prefix range, with a small map from range to server. Splitting evenly by first letter does not work, because far more queries begin with \"s\" than with \"x\". The ranges are drawn from real query counts so that each shard carries a similar load."
+      ]
+    },
+    {
+      "heading": "How it fails, and when not to use one",
+      "paragraphs": [
+        "A search index is a second system to feed, monitor and keep in step. Do not add one for lookups the database already answers: an exact match by id, a filter on an indexed column, or a prefix match over a few thousand rows. And never make it the only copy of the data."
+      ],
+      "points": [
+        "Stale results: a document saved a moment ago is missing from search. Say that this is expected, and read by id from the database where freshness matters.",
+        "Lost change events leave the index wrong until something notices. Run a periodic comparison against the database, or a full rebuild.",
+        "One slow shard slows every scatter-gather query. Set a timeout and return partial results.",
+        "A new trie built from bad data: keep the previous build so the query servers can switch back."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Autocomplete is a prefix lookup, so I'll precompute a trie in which every node stores its top five completions, and serve it from memory as a table from prefix to list. It is rebuilt from the query logs on a schedule, not updated on each search. For searching message bodies I'd use an inverted index in something like Elasticsearch, fed from the database through a queue and sharded by user.",
+    "mid": "You choose a trie for prefixes and an inverted index for full text, and can walk through how each answers a query.",
+    "senior": "You explain why top results are stored at each node and what that costs, and you separate the read path from the offline build. For full text you say the index is a derived copy that lags the database, how it is fed and rebuilt, and how sharding by document differs from sharding by owner. You size the request rate from keystrokes, not from searches.",
+    "mistakes": [
+      "Updating the trie on every search, when counts can be added up from logs and the trie rebuilt in the background.",
+      "Walking the whole subtree on each keystroke, with no stored top results.",
+      "Using the search index as the primary store, so there is nothing to rebuild it from.",
+      "Promising that a newly saved document is searchable immediately."
+    ]
+  },
+  "recap": [
+    "A trie turns a prefix into a short walk, and storing the top completions at every node turns the answer into one lookup.",
+    "The trie is rebuilt offline from search logs on a schedule, because suggestions change slowly and reads must stay fast.",
+    "An inverted index maps each token to a sorted list of documents, and a query intersects those lists.",
+    "A search index is a derived copy fed from the database, so it lags by about a second and can always be rebuilt.",
+    "Sharding by document means every query fans out to all shards, while sharding by owner keeps a search on one."
+  ]
+}

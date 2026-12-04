@@ -1,0 +1,160 @@
+{
+  "id": "blob-storage",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 13,
+  "title": "Storing large files: blobs, chunks and erasure coding",
+  "summary": "Keep file bytes in object storage and facts about the file in a database, move the bytes in chunks straight between client and store, and pay for durability with copies or with parity.",
+  "minutes": 14,
+  "notesChapters": [14, 15, 24],
+  "usedIn": ["youtube", "google-drive", "object-storage", "distributed-email"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Some data is small and structured: a user row, an order, a comment. Some is large and opaque: a 300 MB video, a photo, a PDF. A large opaque value like that is called a blob, short for binary large object.",
+        "A database is the wrong home for blobs. It is built for small rows that it can index, cache in memory and copy to replicas. A 300 MB value in a row fills the memory cache with bytes no query will ever filter on, slows every backup and every replica, and sits on the most expensive storage in the system.",
+        "Object storage is the alternative. Services such as Amazon S3, Google Cloud Storage and Azure Blob Storage keep each file as an object under a key, in one flat namespace, reached over HTTP. They are cheap per gigabyte, have no practical size limit, and are built never to lose data. In exchange, objects are immutable: there is no editing in place, only replacing the whole object."
+      ]
+    },
+    {
+      "heading": "Keep the metadata apart from the bytes",
+      "paragraphs": [
+        "Every design that handles files splits them in two. The bytes go to object storage. The facts about the file go in a database row: owner, name, size, type, checksum, upload status, and the key of the object that holds the bytes. Those facts are the metadata.",
+        "The split lets each side do what it is good at. The database answers questions such as \"list this user's files\" or \"who may read this\" from small rows. The object store is only ever asked for one object by its exact key. Each scales separately: 680 million objects with 1 KB of metadata each need only 680 GB of database, however large the files are."
+      ]
+    },
+    {
+      "heading": "Uploading: pre-signed URLs and chunks",
+      "paragraphs": [
+        "Sending the bytes through the app servers would tie up a server for minutes per upload and move every byte twice. So the client uploads straight to object storage. It first asks the API server, which checks permission and returns a pre-signed URL: an address for one object, carrying a signature and an expiry time, that allows one upload without sharing any credentials.",
+        "A large file is not sent in one request. The client splits it into chunks of a few megabytes, called parts, and uploads several at once. This is a multipart upload. The store returns a checksum for each part. When all have arrived, the client sends a final request listing them and the store assembles the object.",
+        "Chunks make the upload resumable. If the connection drops, only the unfinished parts are sent again."
+      ],
+      "example": {
+        "title": "Uploading a 1 GB video over a poor connection",
+        "lines": [
+          "In one request: a drop at 90% throws away about 900 MB, and the upload starts again from zero.",
+          "In 8 MB parts: 1,024 MB / 8 MB = 128 parts.",
+          "The same drop loses only the parts in flight. With 4 uploading in parallel that is at most 32 MB, about 3% of the file.",
+          "Parallel parts also keep one slow connection from holding up the rest."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "A direct upload. The API server creates the metadata row as pending at step 1 and never touches the file bytes.",
+        "nodes": [
+          { "id": "client", "label": "Client", "column": 0 },
+          { "id": "api", "label": "API server", "column": 1, "note": "checks permission" },
+          { "id": "store", "label": "Object store", "column": 1, "note": "holds the bytes" },
+          { "id": "meta", "label": "Metadata database", "column": 2, "note": "name, owner, key, status" }
+        ],
+        "edges": [
+          { "from": "client", "to": "api", "label": "1. get signed URL" },
+          { "from": "client", "to": "store", "label": "2. upload parts" },
+          { "from": "store", "to": "api", "label": "3. done event" },
+          { "from": "api", "to": "meta", "label": "4. mark uploaded" }
+        ]
+      }
+    },
+    {
+      "heading": "Deduplication and delta sync",
+      "paragraphs": [
+        "A file-sync product such as Google Drive or Dropbox goes a step further and stores blocks, not files. Each file is cut into blocks of about 4 MB, and each block is named by a hash of its contents, a fixed-length fingerprint such as SHA-256. A version of a file is then a list of block hashes in the metadata database.",
+        "Two savings follow. Delta sync: when a file is edited, only the blocks whose hash changed are uploaded. Deduplication: if a block with that hash is already stored, nothing is uploaded and the file points at the existing block. Old versions are nearly free, because a new version shares its unchanged blocks with the last one.",
+        "The costs are a table with one row per block, and a reference count on every block so that deleting one file does not remove bytes another still uses. The savings also shrink when bytes are inserted near the start of a file, because every fixed-size block after that point shifts and changes its hash."
+      ],
+      "example": {
+        "title": "Editing one slide in a 40 MB presentation",
+        "lines": [
+          "40 MB / 4 MB = 10 blocks.",
+          "The edit changes bytes inside block 7 only, so 9 of the 10 hashes are unchanged.",
+          "Upload: 4 MB where a whole-file sync would send 40 MB, a 90% saving.",
+          "Storage for the new version: 4 MB more, not 40 MB."
+        ]
+      }
+    },
+    {
+      "heading": "Durability: replication versus erasure coding",
+      "paragraphs": [
+        "Disks fail. A typical drive has a little under a 1% chance of dying in a year, so a store with 100,000 drives loses about two a day. Durability is the chance that data survives, and there are two ways to buy it.",
+        "Replication keeps whole copies on different machines, usually three, in different racks or data centres so that one accident cannot take them all. It is simple, and reads are fast because any copy can answer. But 1 GB of data occupies 3 GB of disk: 200% overhead.",
+        "Erasure coding cuts an object into data pieces and computes extra parity pieces from them, so that the original can be rebuilt from any large enough subset. In an 8+4 code the object becomes 8 data pieces and 4 parity pieces on 12 machines, and any 8 of the 12 are enough. It survives 4 losses where three copies survive 2, and 1 GB occupies 1.5 GB: 50% overhead.",
+        "The price is work. Writes compute parity, reads gather pieces from 8 machines, and rebuilding one lost piece means reading 8 others. So frequently read data is often replicated, and large, rarely read data is erasure coded. For 100 PB of data the difference is 300 PB of disk against 150 PB."
+      ],
+      "table": {
+        "columns": ["Scheme", "Disk used for 1 GB", "Overhead", "Losses survived"],
+        "rows": [
+          ["3 copies", "3 GB", "200%", "Any 2 of 3"],
+          ["4+2 erasure code", "1.5 GB", "50%", "Any 2 of 6"],
+          ["8+4 erasure code", "1.5 GB", "50%", "Any 4 of 12"]
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "An 8+4 code spread over three zones, four pieces in each. Losing an entire zone leaves 8 pieces, which is exactly enough to rebuild the object.",
+        "nodes": [
+          { "id": "object", "label": "1 GB object", "column": 0 },
+          { "id": "data", "label": "8 data pieces", "column": 1, "note": "125 MB each" },
+          { "id": "parity", "label": "4 parity pieces", "column": 1, "note": "125 MB each, computed" },
+          { "id": "zoneA", "label": "Zone A", "column": 2, "note": "4 data pieces" },
+          { "id": "zoneB", "label": "Zone B", "column": 2, "note": "4 data pieces" },
+          { "id": "zoneC", "label": "Zone C", "column": 2, "note": "4 parity pieces" }
+        ],
+        "edges": [
+          { "from": "object", "to": "data", "label": "split" },
+          { "from": "object", "to": "parity", "label": "compute" },
+          { "from": "data", "to": "zoneA" },
+          { "from": "data", "to": "zoneB" },
+          { "from": "parity", "to": "zoneC" }
+        ]
+      }
+    },
+    {
+      "heading": "Serving downloads through a CDN",
+      "paragraphs": [
+        "Downloads bypass the app servers too. The object store is the origin, and a content delivery network, or CDN, a fleet of caching servers close to users, sits in front of it. The first request for a file in a region is fetched from the origin, and later ones are answered from the nearby copy. Private files use signed URLs that expire, the same idea as for uploads.",
+        "Video is fetched a few seconds at a time, using requests for a range of bytes within the object. Playback starts before the whole file arrives, and the player can change quality between segments.",
+        "A CDN charges for every gigabyte it delivers. With 5 million daily users each watching 5 videos of 300 MB at $0.02 per GB, the bill is 5,000,000 × 5 × 0.3 × 0.02 = $150,000 a day. A common saving is to put only popular files on the CDN and serve the rarely watched majority from the origin."
+      ]
+    },
+    {
+      "heading": "How it fails",
+      "paragraphs": [
+        "The bytes and the metadata live in two systems with no shared transaction, so most failures are the two disagreeing."
+      ],
+      "points": [
+        "Abandoned uploads leave parts that belong to no object. A garbage collector, or an expiry rule on unfinished uploads, deletes them.",
+        "A row with no bytes behind it: create the row as pending and mark it uploaded only when the store confirms, so readers never see a half-written file.",
+        "Bytes with no row, after a failed delete: a periodic job compares both sides and removes the orphans.",
+        "Silent corruption on disk: store a checksum with every piece, verify it on read, and re-read idle data in the background so damage is repaired from the other copies or pieces.",
+        "A shared block deleted while still in use: delete only when its reference count reaches zero."
+      ]
+    },
+    {
+      "heading": "When not to use it",
+      "paragraphs": [
+        "Object storage suits large values that are written once and read whole. Small values that are read along with their row, such as a comment or a 2 KB settings document, belong in the database: a second network call to fetch them costs more than it saves.",
+        "It is also wrong for data that is edited in place, since changing one byte rewrites the object, and for anything the system must search or filter by content. And chunking, deduplication and erasure coding each add machinery. A product whose files average 500 KB gains little from 4 MB blocks, so say that and upload those files in one request."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "I'll keep the video bytes out of the database: metadata goes in a row, and the file goes to object storage under a key. The client uploads directly with a pre-signed URL, in parts so a dropped connection costs one part and not the whole file, and downloads come through a CDN. For durability I'd keep three copies of hot data and erasure code the cold bulk, which cuts the storage overhead from 200% to 50%.",
+    "mid": "You separate metadata from file bytes, send uploads and downloads directly to object storage and a CDN, and mention chunked, resumable upload.",
+    "senior": "You put numbers on it: part counts, storage overhead for replication against erasure coding, CDN cost. You explain how the metadata row and the object stay consistent when an upload fails halfway, and what cleans up orphans. For a sync product you add block hashing, delta sync and deduplication with reference counts. If asked to build the store itself, you cover placement across failure zones, checksums and repair.",
+    "mistakes": [
+      "Storing file bytes in a database column, or streaming every upload through the app servers.",
+      "Marking a file as available before the object store has confirmed the bytes are there.",
+      "Saying erasure coding is always better, without mentioning its slower reads, slower repairs and extra computation.",
+      "Forgetting unfinished multipart uploads, which keep costing storage until something deletes them."
+    ]
+  },
+  "recap": [
+    "File bytes go to object storage and facts about the file go in a database row that holds the object's key.",
+    "Clients upload and download directly, using pre-signed URLs and a CDN, so app servers never carry the bytes.",
+    "Chunks make uploads resumable and parallel, and hashed blocks allow delta sync and deduplication.",
+    "Three copies cost 200% overhead and survive 2 losses, while an 8+4 erasure code costs 50% and survives 4, at the price of slower reads and repairs.",
+    "The store and the metadata can disagree, so use a pending status, checksums and a clean-up job."
+  ]
+}

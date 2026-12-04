@@ -1,0 +1,135 @@
+{
+  "id": "distributed-message-queue",
+  "title": "Design a Distributed Message Queue",
+  "summary": "A service like Kafka that sits between producers and consumers: it stores messages durably in order, keeps them for a set time, and lets many consumers read them at their own pace.",
+  "notesChapter": 19,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 116000,
+    "given": [
+      "Producers publish about 10 billion messages a day.",
+      "A message is text, about 1 KB on average.",
+      "Messages are kept for two weeks and can be read again by any consumer group.",
+      "Every partition is stored on three brokers.",
+      "One consumer processes about 5,000 messages a second."
+    ],
+    "notes": [
+      "10 billion ÷ 86,400 ≈ 116,000 messages/s, which at 1 KB each is about 116 MB/s of writes.",
+      "10 billion × 1 KB = 10 TB a day × 14 days = 140 TB × 3 copies = 420 TB on disk.",
+      "116,000 ÷ 5,000 ≈ 23.2, so 24 consumers, each needing its own partition: a topic carrying everything needs at least 24 partitions."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a distributed message queue.",
+    "difficulty": "Advanced",
+    "topics": ["Partitions", "Replication", "Delivery semantics"],
+    "clarify": [
+      { "ask": "What do messages look like, and how big are they?", "answer": "Text only, in the kilobyte range. Assume 1 KB on average." },
+      { "ask": "How many messages?", "answer": "About 10 billion a day, and it should cope with sudden surges." },
+      { "ask": "Can a message be consumed more than once?", "answer": "Yes. Different consumers can read the same messages, so a message is not deleted when it is consumed." },
+      { "ask": "Must messages be consumed in the order they were produced?", "answer": "Yes, order must be preserved." },
+      { "ask": "How long are messages kept, and in how many copies?", "answer": "Two weeks, after which they can be truncated. Keep three copies of every partition on different brokers." },
+      { "ask": "Which delivery guarantee: at-most-once, at-least-once or exactly-once?", "answer": "At-least-once for certain. Ideally all three, chosen by configuration." },
+      { "ask": "High throughput or low latency?", "answer": "Both, by configuration: high throughput for uses like log aggregation, low latency for traditional queue uses." },
+      { "ask": "How fast can one consumer process messages?", "answer": "Assume about 5,000 messages a second." }
+    ],
+    "functional": [
+      { "text": "Producers send messages to a topic.", "keywords": ["produc", "publish", "send message", "write message", "enqueue"] },
+      { "text": "Consumers subscribe to a topic and consume its messages.", "keywords": ["consum", "subscrib", "read message", "pull", "dequeue"] },
+      { "text": "Messages are kept for two weeks and can be read repeatedly, by different consumers.", "keywords": ["retention", "retain", "kept", "repeat", "replay", "re-read", "two weeks", "persist"] },
+      { "text": "Messages are consumed in the order they were produced.", "keywords": ["order", "fifo", "sequence", "in sequence"] },
+      { "text": "Delivery semantics are configurable: at-most-once, at-least-once or exactly-once.", "keywords": ["at-least-once", "at least once", "at-most-once", "at most once", "exactly-once", "exactly once", "delivery semantic", "delivery guarantee"], "must": false },
+      { "text": "Consumers can form groups that share the work of reading a topic.", "keywords": ["consumer group", "group", "share the work", "in parallel"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "High throughput or low latency, chosen by configuration.", "keywords": ["throughput", "latency", "low-latency", "high volume"] },
+      { "text": "Durable: messages are written to disk and replicated across brokers.", "keywords": ["durab", "persist", "replic", "disk", "not lose", "never lose"] },
+      { "text": "Scalable: distributed, and able to absorb a sudden surge of messages.", "keywords": ["scal", "distributed", "surge", "spike", "burst", "horizontal"] },
+      { "text": "Highly available: a broker failure does not stop the queue.", "keywords": ["availab", "fault", "failover", "broker failure", "uptime"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "Producers publish 10 billion messages a day. About how many messages per second on average?",
+        "unit": "messages/s",
+        "min": 100000,
+        "max": 133000,
+        "hint": "Divide by 86,400 seconds in a day (or by 100,000 for a quick answer).",
+        "working": "10,000,000,000 ÷ 86,400 ≈ 116,000 messages per second. At 1 KB each that is about 116 MB of writes a second."
+      },
+      {
+        "kind": "number",
+        "prompt": "10 billion messages a day at 1 KB each, kept for 14 days in 3 copies. About how much disk, in terabytes?",
+        "unit": "TB",
+        "min": 360,
+        "max": 480,
+        "hint": "10 billion × 1 KB is 10 TB a day. Multiply by the days kept, then by the copies.",
+        "working": "10 billion × 1 KB = 10 TB a day. 10 TB × 14 days = 140 TB. 140 TB × 3 copies = 420 TB."
+      },
+      {
+        "kind": "number",
+        "prompt": "One consumer processes about 5,000 messages a second, and a partition is read by only one consumer in a group. To keep up with 116,000 messages a second, at least how many partitions does the topic need?",
+        "unit": "partitions",
+        "min": 20,
+        "max": 27,
+        "hint": "Work out how many consumers are needed. Each one needs a partition of its own.",
+        "working": "116,000 ÷ 5,000 ≈ 23.2, so 24 consumers, and each needs its own partition: at least 24 partitions. In practice you would create more to leave room to grow."
+      }
+    ],
+    "api": [
+      { "text": "Produce: send(topic, key, value) appends a message and returns an acknowledgement; the key chooses the partition.", "keywords": ["produce", "publish", "append", "send+topic", "topic+key"] },
+      { "text": "Consume: a consumer subscribes to a topic as part of a group, then pulls batches of messages starting from an offset.", "keywords": ["consume", "subscribe", "pull", "fetch", "poll"] },
+      { "text": "Commit: the consumer reports the offset it has processed up to, so it can resume from there.", "keywords": ["commit", "offset", "ack", "checkpoint"] },
+      { "text": "Admin: create a topic with a partition count, a replication factor and a retention period.", "keywords": ["admin", "create topic", "create a topic", "partition count", "number of partitions", "replication factor", "retention"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Brokers host the partitions of each topic; a partition is an append-only log in which every message has an offset.", "keywords": ["broker", "partition", "append-only", "append only", "offset"], "why": "Splitting a topic into partitions spreads it over machines, and an offset gives every consumer a cheap way to say where it is." },
+        { "text": "Messages are stored on disk as write-ahead log segments, written and read sequentially.", "keywords": ["write-ahead", "write ahead", "wal", "segment", "sequential", "commit log", "log file"], "why": "Messages are never updated, sequential disk access is fast, and old segments are simply deleted when the retention period ends." },
+        { "text": "Each partition is replicated on several brokers, with one leader taking writes and followers copying from it.", "keywords": ["replic", "leader", "follower", "in-sync", "isr"], "why": "A broker can die without losing messages or stopping the partition." },
+        { "text": "A coordination service such as ZooKeeper holds metadata, tracks which brokers are alive and elects leaders.", "keywords": ["zookeeper", "coordinat", "metadata", "etcd", "raft", "leader election", "service discovery"], "why": "Every client and broker must agree on where the leader of each partition is." },
+        { "text": "Consumers work in groups, and the offset each group has reached is kept in a state store.", "keywords": ["consumer group", "state stor", "offset stor", "group offset", "committed offset"], "must": false, "why": "Different groups read the same messages independently, and a replacement consumer picks up where the last one stopped." },
+        { "text": "The producer library buffers messages into batches and sends each batch straight to the partition leader.", "keywords": ["batch", "buffer", "producer library", "client library", "routing"], "must": false, "why": "Batching trades a little latency for much higher throughput, and routing in the client saves a network hop." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "A producer is told its message was accepted, then a broker dies. How do you make sure the message is not lost, and what does that safety cost?",
+        "points": [
+          { "text": "Each partition has follower replicas on other brokers that copy from the leader; those that keep up form the in-sync replicas.", "keywords": ["replic", "follower", "in-sync", "in sync", "isr"] },
+          { "text": "A message is committed once every in-sync replica has it, and the producer's ack setting decides how long it waits: all replicas, the leader only, or nothing.", "keywords": ["ack", "commit", "all replicas", "leader only", "quorum"] },
+          { "text": "A replica that falls too far behind is removed from the in-sync set so that it cannot stall the partition.", "keywords": ["lag", "behind", "removed", "slow replica", "stall", "min isr", "min.insync"] },
+          { "text": "The cost is latency: waiting for all replicas is safest and slowest, and waiting for none is fastest and can lose messages.", "keywords": ["trade", "latency", "slow", "cost", "durab"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Several consumers in one group share a topic. How do they divide the work, keep messages in order, and avoid losing messages when one of them crashes?",
+        "points": [
+          { "text": "Each partition is read by only one consumer in the group, so order holds within a partition, and messages with the same key go to the same partition.", "keywords": ["one consumer", "single consumer", "within a partition", "per partition", "same partition", "same key", "partition key"] },
+          { "text": "Consumers pull from the last committed offset and commit only after processing, which gives at-least-once delivery with possible duplicates.", "keywords": ["offset", "commit", "at-least-once", "at least once", "after processing", "duplicate"] },
+          { "text": "A coordinator broker watches consumer heartbeats and triggers a rebalance that reassigns the partitions when a consumer joins, leaves or dies.", "keywords": ["rebalanc", "heartbeat", "coordinator", "reassign", "re-assign"] },
+          { "text": "Consumers pull rather than being pushed to, so a slow consumer is not overwhelmed, and long polling avoids empty requests.", "keywords": ["pull", "long poll", "backpressure", "back pressure", "own pace", "overwhelm"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A broker that leads several partitions dies. What happens?",
+        "points": [
+          { "text": "The coordination service notices the missing heartbeats, and a new leader for each affected partition is elected from its in-sync replicas.", "keywords": ["elect", "new leader", "in-sync", "isr", "promot", "failover", "heartbeat"] },
+          { "text": "Committed messages are safe because the followers already have them; producers and consumers refresh their metadata and retry against the new leader.", "keywords": ["committed", "safe", "not lost", "no data loss", "no message", "metadata", "retry", "resend"] },
+          { "text": "The lost replicas are rebuilt on other brokers, which catch up as followers before they count as in sync.", "keywords": ["rebuil", "re-replic", "redistribut", "catch up", "new replica", "replication factor"], "must": false }
+        ]
+      },
+      {
+        "prompt": "One consumer group falls further and further behind the producers. What happens, and what do you do?",
+        "points": [
+          { "text": "Nothing is lost at first: messages wait on disk and consumers pull at their own pace, while the group's lag grows and should be monitored.", "keywords": ["lag", "backlog", "on disk", "own pace", "retained", "pile up"] },
+          { "text": "Add consumers to the group, up to one per partition, and add partitions if that is not enough.", "keywords": ["add consumer", "more consumer", "add partition", "more partition", "one per partition", "scale"] },
+          { "text": "Messages older than the two-week retention are deleted even if unread, so a group that never catches up loses data.", "keywords": ["retention", "two-week", "two weeks", "truncat", "expire", "deleted"], "must": false }
+        ]
+      }
+    ]
+  }
+}

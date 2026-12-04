@@ -331,7 +331,7 @@ interface NumberViewProps {
   onChange: (state: QuestionState) => void;
 }
 
-function NumberView({ id, question, state, onChange }: NumberViewProps) {
+export function NumberView({ id, question, state, onChange }: NumberViewProps) {
   const [value, setValue] = useState('');
   const finished = Boolean(state.solved || state.revealed);
 

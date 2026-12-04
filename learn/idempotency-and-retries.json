@@ -1,0 +1,184 @@
+{
+  "id": "idempotency-and-retries",
+  "track": "patterns",
+  "group": "Working asynchronously",
+  "order": 19,
+  "title": "Retries, idempotency and exactly-once",
+  "summary": "Make it safe to try again after a failure, so that work is neither lost nor done twice.",
+  "minutes": 14,
+  "notesChapters": [10, 26],
+  "usedIn": ["payment-system", "digital-wallet", "hotel-reservation", "notification-system", "ad-click-aggregation"],
+  "sections": [
+    {
+      "heading": "The problem: a call that fails ambiguously",
+      "paragraphs": [
+        "When one service calls another over a network, three things can go wrong, and the caller cannot tell them apart. The request may never arrive. The server may crash partway through the work. Or the server may finish the work, and the reply may be lost on the way back.",
+        "In all three cases the caller sees the same thing: no answer before its timeout. It does not know whether the work was done. If it gives up, a payment that should have happened may be missing. If it tries again, a payment that did happen may happen twice.",
+        "This lesson is about making \"try again\" safe. The answer has two halves: retry in a way that does not make an outage worse, and build operations that can be repeated without harm."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Three different failures look identical to the caller. Giving up is wrong in the first case, and a plain retry is wrong in the third.",
+        "nodes": [
+          { "id": "lost", "label": "1. Request lost", "column": 0, "note": "Work not done" },
+          { "id": "crash", "label": "2. Server crashes", "column": 0, "note": "Work may be half done" },
+          { "id": "reply", "label": "3. Reply lost", "column": 0, "note": "Work done, card charged" },
+          { "id": "timeout", "label": "Caller sees a timeout", "column": 1, "note": "Same in all three cases" },
+          { "id": "giveup", "label": "Give up", "column": 2, "note": "Case 1: payment missing" },
+          { "id": "retry", "label": "Retry", "column": 2, "note": "Case 3: charged twice" }
+        ],
+        "edges": [
+          { "from": "lost", "to": "timeout" },
+          { "from": "crash", "to": "timeout" },
+          { "from": "reply", "to": "timeout" },
+          { "from": "timeout", "to": "giveup" },
+          { "from": "timeout", "to": "retry" }
+        ]
+      }
+    },
+    {
+      "heading": "Retrying well: backoff and jitter",
+      "paragraphs": [
+        "First decide whether to retry at all. Timeouts, dropped connections and the status codes 503 and 429 are temporary, so a retry may succeed. Errors such as 400 or 404 mean the request itself is wrong, and sending it again will fail the same way.",
+        "Retrying immediately is harmful. A server that is failing because it is overloaded now receives every failed request a second time. Exponential backoff doubles the wait after each failure: 1 second, then 2, 4, 8 and 16. Set a ceiling on the wait and a maximum number of attempts.",
+        "Backoff alone leaves a problem. Clients that failed together retry together, in waves. Jitter adds randomness: wait a random time between zero and the backoff value, so the retries spread out.",
+        "Retries also multiply through layers. If three services in a chain each make 3 attempts, the last one can receive 3 × 3 × 3 = 27 calls for one user request. Retry at one layer, usually the outermost."
+      ],
+      "example": {
+        "title": "10,000 clients fail at the same moment",
+        "lines": [
+          "Backoff without jitter: all 10,000 retry after 1 second, all again 2 seconds later, and all again 4 seconds after that.",
+          "Each wave is 10,000 requests arriving at once, at a server that is trying to recover.",
+          "With jitter, the third retry waits a random time between 0 and 4 seconds.",
+          "10,000 requests spread over 4 seconds is about 2,500 a second, not 10,000 in one instant.",
+          "Five retries with waits of up to 1, 2, 4, 8 and 16 seconds give up after at most 31 seconds of waiting."
+        ]
+      }
+    },
+    {
+      "heading": "Why retries need idempotent operations",
+      "paragraphs": [
+        "An operation is idempotent if doing it twice leaves things exactly as doing it once would. \"Set the order status to shipped\" is idempotent. \"Add £20 to the balance\" is not. A retry of the first is harmless. A retry of the second is a bug that costs money.",
+        "In HTTP, GET, PUT and DELETE are meant to be idempotent and POST is not. Some operations can be redesigned to be idempotent: send the new value where you would have sent a change. Creating things and moving money cannot be redesigned that way, and need the technique in the next section."
+      ],
+      "table": {
+        "columns": ["Operation", "Idempotent", "Why"],
+        "rows": [
+          ["Read a profile", "Yes", "Reading changes nothing"],
+          ["Set status to shipped", "Yes", "The second write stores the same value"],
+          ["Delete order 42", "Yes", "It is already gone the second time"],
+          ["Add 1 to a view count", "No", "Each repeat adds another"],
+          ["Charge a card £20", "No", "Each repeat is a new charge"],
+          ["Send an email", "No", "Each repeat is another email"]
+        ]
+      }
+    },
+    {
+      "heading": "Idempotency keys",
+      "paragraphs": [
+        "An idempotency key is a unique value, usually a UUID, that the client generates once for each thing it wants done and sends with the request. Every retry of that request carries the same key. A new action gets a new key. Stripe's API takes one in a header named Idempotency-Key.",
+        "The server keeps a table of keys with a unique constraint, a database rule that rejects a second row with the same value. Before doing the work it inserts the key. If the insert succeeds, this is the first attempt: it does the work and saves the response beside the key. If the insert is rejected, the work was already done: it returns the saved response and does nothing else."
+      ],
+      "points": [
+        "Insert the key and make the business change in one database transaction, so a crash cannot leave one without the other.",
+        "If a retry arrives while the first attempt is still running, reply 409 Conflict or make it wait.",
+        "Store a hash of the request beside the key, and reject the same key sent with different contents.",
+        "Expire keys after a period such as 24 hours, or the table grows for ever."
+      ],
+      "example": {
+        "title": "A lost reply, made safe",
+        "lines": [
+          "The client sends \"charge £20\" with key K1.",
+          "The server inserts K1, charges the card and saves \"succeeded\" against K1. The reply is lost.",
+          "The client times out, waits, and sends the same request with K1 again.",
+          "The server's insert of K1 is rejected, so it returns the saved \"succeeded\".",
+          "The card was charged once, and the client has its answer."
+        ]
+      },
+      "figure": {
+        "kind": "diagram",
+        "caption": "Every request tries to insert its key first. Only a key that was new leads to a charge. A repeated key gets the response that was saved the first time.",
+        "nodes": [
+          { "id": "client", "label": "Client", "column": 0, "note": "Retries with the same key" },
+          { "id": "service", "label": "Payment service", "column": 1 },
+          { "id": "keys", "label": "Idempotency keys", "column": 2, "note": "Unique constraint" },
+          { "id": "charge", "label": "Charge the card", "column": 3, "note": "Only if the key was new" },
+          { "id": "saved", "label": "Return saved response", "column": 3, "note": "If the key existed" }
+        ],
+        "edges": [
+          { "from": "client", "to": "service", "label": "request + key" },
+          { "from": "service", "to": "keys", "label": "insert key" },
+          { "from": "keys", "to": "charge", "label": "inserted" },
+          { "from": "keys", "to": "saved", "label": "rejected" }
+        ]
+      }
+    },
+    {
+      "heading": "What exactly-once really means",
+      "paragraphs": [
+        "A queue or a network can promise one of two things. At-most-once delivery sends a message and never resends it, so it may be lost. At-least-once delivery resends until the receiver acknowledges, so it may arrive twice. Delivering exactly once is not on offer, because a sender can never be sure whether a missing acknowledgement means a lost message or a lost reply.",
+        "What can be built is exactly-once processing: deliver at least once, and have the receiver discard duplicates. The effect happens once even though the message may arrive several times. A queue consumer does this by recording each message's ID in the same transaction as its work, and skipping any ID it has already recorded.",
+        "Kafka's exactly-once feature works this way inside Kafka. It does not cover outside effects such as charging a card or sending an email. For those, pass an idempotency key on to the next system. A payment service sends its payment order ID to the payment provider, which refuses to charge twice for the same ID."
+      ]
+    },
+    {
+      "heading": "When retries run out",
+      "paragraphs": [
+        "Some operations still fail after the last attempt. Dropping them loses work, and retrying for ever blocks everything behind them. A failed message is moved to a dead-letter queue instead: a holding area for work that could not be completed, kept with its error so that a person can find the cause, fix it and replay the message.",
+        "Replaying is only safe because the handlers are idempotent. A message in the dead-letter queue may have partly succeeded before it failed, and the replay will run all of it again."
+      ]
+    },
+    {
+      "heading": "Reconciliation, the last line of defence",
+      "paragraphs": [
+        "Everything above reduces mismatches. None of it proves there are none. Bugs, expired keys and manual fixes all leave cases where your records and another system's records disagree.",
+        "Reconciliation is a scheduled job, often nightly, that compares the two line by line. A payment system compares its own ledger with the settlement file its payment provider sends each day. Every difference is either corrected automatically, when the cause is a known pattern, or sent to a person to investigate.",
+        "Reconciliation prevents nothing. It finds what prevention missed, and for anything involving money an interviewer will expect it."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Reconciliation compares two independent records of the same payments and sorts every line into one of three outcomes.",
+        "nodes": [
+          { "id": "ledger", "label": "Our ledger", "column": 0, "note": "What we think happened" },
+          { "id": "file", "label": "Provider's file", "column": 0, "note": "What the provider did" },
+          { "id": "job", "label": "Reconciliation job", "column": 1, "note": "Nightly, line by line" },
+          { "id": "match", "label": "Matched", "column": 2, "note": "Nothing to do" },
+          { "id": "known", "label": "Known mismatch", "column": 2, "note": "Fixed automatically" },
+          { "id": "unknown", "label": "Unknown mismatch", "column": 2, "note": "Sent to a person" }
+        ],
+        "edges": [
+          { "from": "ledger", "to": "job" },
+          { "from": "file", "to": "job" },
+          { "from": "job", "to": "match" },
+          { "from": "job", "to": "known" },
+          { "from": "job", "to": "unknown" }
+        ]
+      }
+    },
+    {
+      "heading": "What it costs",
+      "paragraphs": [
+        "Retries add load at the worst time and make a failing request slower to report its failure, so cap both the attempts and the total time. A person waiting at a checkout should get an answer within a few seconds, with any further retries carried on in the background.",
+        "Idempotency keys add a table, a lookup on every write and a decision about how long keys live. Reads and naturally idempotent writes do not need them. Spend the effort where a duplicate does real damage: payments, orders, bookings and messages to customers."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "A timeout doesn't tell me whether the charge went through, so the client retries with exponential backoff and jitter, and every attempt carries the same idempotency key. The payment service stores that key under a unique constraint in the same transaction as the payment, so a repeat returns the original result and never charges twice. A nightly reconciliation against the provider's settlement file catches anything that still slips through.",
+    "mid": "You retry failed calls with backoff, know what idempotent means, and use an idempotency key so a repeated payment request is not applied twice.",
+    "senior": "You explain why a timeout is ambiguous, add jitter and a retry limit, and say which errors are worth retrying. You describe how the server stores keys, including the transaction, the in-progress case and expiry. You state that exactly-once means at-least-once delivery plus deduplication, pass keys on to downstream systems, and finish with dead-letter queues and reconciliation.",
+    "mistakes": [
+      "Retrying an operation that is not idempotent, such as a charge, with no protection against duplicates.",
+      "Retrying immediately and without limit, which turns a brief overload into a long outage.",
+      "Claiming a queue gives exactly-once delivery, with no deduplication in the consumer.",
+      "Generating a new idempotency key for each retry, which defeats its purpose."
+    ]
+  },
+  "recap": [
+    "A timeout does not say whether the work was done, so the caller must be able to try again safely.",
+    "Retry temporary errors with exponential backoff, jitter and a limit on attempts.",
+    "An idempotent operation has the same effect however many times it runs, and an idempotency key makes any operation behave that way.",
+    "Exactly-once is at-least-once delivery plus deduplication by the receiver.",
+    "Dead-letter queues hold what retries could not finish, and reconciliation finds what everything else missed."
+  ]
+}

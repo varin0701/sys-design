@@ -172,7 +172,7 @@ export function Library({ chapterId, onChapterChange, practice, onPractise }: Li
             <h2 className="library__title">{current.title}</h2>
             {practiceTitle && current.number !== null && (
               <button type="button" className="button" onClick={() => onPractise(current.number!)}>
-                Build this one: {practiceTitle}
+                Work on this one: {practiceTitle}
               </button>
             )}
           </header>

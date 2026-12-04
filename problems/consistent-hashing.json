@@ -1,0 +1,132 @@
+{
+  "id": "consistent-hashing",
+  "title": "Design Consistent Hashing",
+  "summary": "A way of mapping keys to servers so that adding or removing a server moves only a small share of the keys.",
+  "notesChapter": 5,
+  "scale": {
+    "readWriteRatio": 10,
+    "designTrafficRps": 100000,
+    "given": [
+      "A cache cluster of 10 servers. Servers are added and removed regularly.",
+      "About 100 million cached keys.",
+      "About 100,000 key lookups per second.",
+      "Each server is placed on the ring at 200 virtual nodes."
+    ],
+    "notes": [
+      "With hash % N, going from 10 to 11 servers leaves a key in place only when hash % 10 equals hash % 11. That is 10 of every 110 hash values, about 9%, so about 91% of keys move.",
+      "With a hash ring, the 11th server takes about 1/11 of the keys: 100 million ÷ 11 ≈ 9.1 million.",
+      "10 servers × 200 virtual nodes = 2,000 points on the ring. A binary search over 2,000 sorted points takes about log2(2,000) ≈ 11 comparisons."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a consistent hashing scheme to spread keys across a cluster of cache servers.",
+    "difficulty": "Core",
+    "topics": ["Hash ring", "Virtual nodes", "Rebalancing"],
+    "clarify": [
+      { "ask": "What is being spread across the servers?", "answer": "Keys for a distributed cache. The same scheme should also suit a partitioned database." },
+      { "ask": "How many servers, and how often does that change?", "answer": "10 today. Servers are added for capacity and lost to failures, so the number changes regularly." },
+      { "ask": "How many keys and how much traffic?", "answer": "About 100 million keys and about 100,000 lookups a second." },
+      { "ask": "Are all the servers the same size?", "answer": "Mostly, but some newer ones have more memory, so a bigger server should be able to take a bigger share." },
+      { "ask": "How even does the load have to be?", "answer": "No server should hold much more than its fair share. Start with 200 virtual nodes per server." },
+      { "ask": "Where does the routing run?", "answer": "In a library inside every client, so all clients must work out the same server for the same key." },
+      { "ask": "Is the data replicated?", "answer": "Not in this cache. Say how your scheme would support replicas if they were needed." }
+    ],
+    "functional": [
+      { "text": "Map any key to one server, with every client getting the same answer.", "keywords": ["map", "lookup", "look up", "route", "which server", "assign"] },
+      { "text": "Add or remove a server while moving only a small share of the keys.", "keywords": ["add", "remov", "join", "leave", "rebalanc", "membership"] },
+      { "text": "Spread keys evenly across the servers.", "keywords": ["even", "balanc", "uniform", "hotspot", "hot spot", "skew"] },
+      { "text": "Give a server with more capacity a larger share of the keys.", "keywords": ["weight", "capacity", "heterogen", "larger share", "bigger server"], "must": false },
+      { "text": "Return the next few servers for a key, so the scheme can support replicas.", "keywords": ["replica", "replicat", "next few", "successor"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Minimal disruption: a change of membership remaps about 1/N of the keys, not most of them.", "keywords": ["minimal", "1/n", "fraction", "few keys", "remap", "redistribut", "disrupt", "small share"] },
+      { "text": "Lookups are fast: done in memory, with no network call.", "keywords": ["fast", "latency", "in memory", "in-memory", "log n", "microsecond", "no network"] },
+      { "text": "Balanced load: no server holds much more than its fair share.", "keywords": ["balanc", "even", "fair share", "hotspot", "hot spot", "deviation", "skew"] },
+      { "text": "Deterministic: clients with the same server list always agree on the mapping.", "keywords": ["determin", "agree", "same mapping", "same view", "same answer"], "must": false },
+      { "text": "Scales to hundreds of servers.", "keywords": ["scal", "hundreds", "horizontal"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "A cluster of 10 servers picks a server with hash(key) % 10. An 11th server is added, so the rule becomes hash(key) % 11. About what percentage of keys now map to a different server?",
+        "unit": "%",
+        "min": 85,
+        "max": 95,
+        "hint": "A key stays put only when hash % 10 and hash % 11 give the same number. That happens for 10 of every 110 hash values.",
+        "working": "10 ÷ 110 ≈ 9% of keys stay where they were, so about 91% move. This is the rehashing problem."
+      },
+      {
+        "kind": "number",
+        "prompt": "With consistent hashing instead, an 11th server joins a ring of 10 servers that holds 100 million keys. About how many million keys move?",
+        "unit": "million keys",
+        "min": 8,
+        "max": 10.5,
+        "hint": "The new server takes an equal share: one eleventh of the keys.",
+        "working": "100 million ÷ 11 ≈ 9.1 million keys move, all of them to the new server. The other 91 million stay put."
+      },
+      {
+        "kind": "number",
+        "prompt": "Each of 10 servers has 200 virtual nodes, and the ring is kept as a sorted array. About how many comparisons does a binary search need to find a key's server?",
+        "unit": "comparisons",
+        "min": 10,
+        "max": 12,
+        "hint": "The ring has 10 × 200 points. Binary search takes about log2 of that. 2 to the power 11 is 2,048.",
+        "working": "10 × 200 = 2,000 points. log2(2,000) ≈ 11 comparisons, so virtual nodes cost very little at lookup time."
+      }
+    ],
+    "api": [
+      { "text": "A lookup call, getServer(key), returns the server that owns the key.", "keywords": ["getserver", "get_server", "getnode", "get_node", "lookup", "look up", "locate", "find"] },
+      { "text": "addServer(server) and removeServer(server) update the ring.", "keywords": ["addserver", "add_server", "removeserver", "remove_server", "addnode", "removenode", "add", "remove"] },
+      { "text": "An optional weight on addServer sets how many virtual nodes the server gets.", "keywords": ["weight", "virtual", "vnode", "capacity"], "must": false },
+      { "text": "getServers(key, n) returns the next n distinct servers, for replication.", "keywords": ["getservers", "replica", "replicat", "distinct", "preference list", "n servers"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "The output range of the hash function is treated as a ring: the largest value wraps round to zero.", "keywords": ["ring", "circle", "wrap", "hash space"], "why": "Positions on a ring do not depend on how many servers there are, which is exactly what hash % N gets wrong." },
+        { "text": "Each server is placed on the ring by hashing its name or IP address with the same function used for keys.", "keywords": ["place", "position", "server name", "ip", "same hash", "same function"], "why": "Keys and servers share one space, so each server owns the stretch of ring that ends at its position." },
+        { "text": "To find a key's server, hash the key and move clockwise to the first server.", "keywords": ["clockwise", "next server", "first server", "successor", "nearest"], "why": "When a server joins or leaves, only the keys on the stretch next to it change owner." },
+        { "text": "Each server appears on the ring many times, as virtual nodes.", "keywords": ["virtual", "vnode", "many points", "multiple points", "many positions", "many times"], "why": "With one point per server the stretches are very unequal. Many small stretches per server average out to an even share." },
+        { "text": "The ring is stored as a sorted array or tree of positions and searched by binary search.", "keywords": ["sorted", "binary search", "tree", "treemap", "skip list", "bisect"], "must": false, "why": "A lookup takes O(log n) time in memory, even with thousands of virtual nodes." },
+        { "text": "The server list comes from one shared source, such as a configuration service, so every client builds the same ring.", "keywords": ["zookeeper", "etcd", "gossip", "membership", "config", "coordinat", "registry", "shared source"], "must": false, "why": "Two clients with different server lists would send the same key to different servers." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "With one point per server on the ring, the load comes out uneven. Why, and how do you fix it?",
+        "points": [
+          { "text": "With one random point per server, the arcs between servers differ widely in size, so some servers own far more keys than others.", "keywords": ["arc", "random", "unequal", "partition size", "gap", "different size", "stretch"] },
+          { "text": "Virtual nodes: each server is hashed to many positions, so its share is the sum of many small arcs and comes out close to average.", "keywords": ["virtual", "vnode", "many positions", "many points", "multiple points", "average"] },
+          { "text": "More virtual nodes give a smaller spread between servers, at the cost of a bigger ring to store and update.", "keywords": ["deviation", "varia", "smaller spread", "trade", "memory", "more virtual", "bigger ring"] },
+          { "text": "A server with more capacity gets proportionally more virtual nodes.", "keywords": ["weight", "proportion", "capacity", "heterogen", "bigger server"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A server is added to the ring. Which keys move, and how do you avoid a burst of cache misses?",
+        "points": [
+          { "text": "Only the keys between the new server and its predecessor, going anticlockwise, move, and they all move to the new server.", "keywords": ["predecessor", "anticlockwise", "anti-clockwise", "counter-clockwise", "counterclockwise", "between", "arc", "previous server"] },
+          { "text": "That is about 1/N of the keys, taken in small slices from every server when virtual nodes are used, where modulo hashing would move nearly all of them.", "keywords": ["1/n", "fraction", "modulo", "mod n", "small share", "eleventh", "slice", "k/n"] },
+          { "text": "The new server starts empty, so warm it up: on a miss, fall back to the old owner or copy the affected keys across first.", "keywords": ["warm", "old owner", "previous owner", "fall back", "fallback", "migrat", "copy", "gradual"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "One of the 10 cache servers dies. What happens to its keys and to the other servers?",
+        "points": [
+          { "text": "Only its keys, about a tenth of the total, are remapped. Each goes to the next server clockwise.", "keywords": ["next server", "clockwise", "successor", "only its keys", "tenth", "1/n", "10%"] },
+          { "text": "With virtual nodes its load is spread over all the survivors, not dumped on one neighbour that might then fail too.", "keywords": ["virtual", "vnode", "cascad", "neighbo", "survivor", "domino", "all the others"] },
+          { "text": "Those keys are cache misses until they are refilled, so the database behind the cache sees extra load for a while.", "keywords": ["miss", "refill", "database", "origin", "cold", "repopulat"], "must": false }
+        ]
+      },
+      {
+        "prompt": "One key becomes so popular that the server holding it is overloaded. Does consistent hashing help, and what do you do?",
+        "points": [
+          { "text": "It does not help: every request for one key hashes to the same server, however many virtual nodes there are.", "keywords": ["same server", "one server", "does not help", "doesn't help", "not help", "single key", "no help"] },
+          { "text": "Spread the hot key: keep copies of it on several servers, for example by adding a suffix to the key, and let reads pick one at random.", "keywords": ["copies", "replica", "replicat", "suffix", "salt", "several servers", "multiple servers", "split"] },
+          { "text": "Cache the hot value inside the clients for a short time so most reads never reach the server.", "keywords": ["local cache", "client cache", "client-side", "inside the client", "in-process", "near cache"], "must": false }
+        ]
+      }
+    ]
+  }
+}

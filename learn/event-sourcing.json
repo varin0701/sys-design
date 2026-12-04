@@ -1,0 +1,158 @@
+{
+  "id": "event-sourcing",
+  "track": "patterns",
+  "group": "Staying correct and available",
+  "order": 24,
+  "title": "Event sourcing and CQRS",
+  "summary": "Store every change as a permanent event and treat the current state as something computed from them, so any number can be explained, checked and rebuilt.",
+  "minutes": 14,
+  "notesChapters": [27, 28],
+  "usedIn": ["digital-wallet", "stock-exchange", "payment-system"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "A typical database stores the current state. A wallet table has one row per account with a balance column, and a transfer overwrites two balances. After the update, the old values are gone.",
+        "For most data that is fine. For money it leaves questions the system cannot answer: what the balance was at 3 pm last Tuesday, why it is $85 today, whether the code that computed it was right.",
+        "Event sourcing reverses the roles. Every change is stored as an event, a record of something that happened, in a log that is only ever appended to. The log is the source of truth. The current state is a result computed from it, and can be thrown away and computed again."
+      ]
+    },
+    {
+      "heading": "Commands, events and state",
+      "paragraphs": [
+        "Four terms carry the design.",
+        "A command is a request to do something, such as \"transfer $30 from A to B\". It may be refused. An event is a fact that has happened, written in the past tense, such as \"A was debited $30\". It is never edited or deleted.",
+        "State is the current values, here a balance per account, obtained by applying every event in order. The state machine is the code that checks each command against the state, emits events for valid ones, and applies events to the state.",
+        "Commands are taken one at a time from a queue, so there is a single agreed order. The state machine must be deterministic: the same events in the same order always produce the same state. So applying an event may not read the clock, pick a random number or call another service. Anything of that kind is decided when the event is created, and stored inside it."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The write path. Commands are checked against the current state, accepted ones become events, and the state is whatever the events add up to.",
+        "nodes": [
+          { "id": "cmd", "label": "Command queue", "column": 0, "note": "requests, may be refused" },
+          { "id": "sm", "label": "State machine", "column": 1, "note": "checks, deterministic" },
+          { "id": "log", "label": "Event log", "column": 2, "note": "append-only, the truth" },
+          { "id": "state", "label": "State", "column": 3, "note": "balance per account" },
+          { "id": "snap", "label": "Snapshots", "column": 3, "note": "saved state, as of event N" }
+        ],
+        "edges": [
+          { "from": "cmd", "to": "sm", "label": "next command" },
+          { "from": "sm", "to": "log", "label": "append events" },
+          { "from": "log", "to": "state", "label": "apply in order" },
+          { "from": "state", "to": "snap" }
+        ]
+      }
+    },
+    {
+      "heading": "Worked example: a wallet",
+      "paragraphs": [
+        "Follow two accounts, A and B, from empty through five commands.",
+        "Two things stand out. The refused command leaves no trace in the event log, because nothing happened. And the final balance of 85 is not stored as a fact anywhere: it is the sum of events 1, 3 and 5, and anyone holding the log can check it."
+      ],
+      "example": {
+        "title": "Five commands, five events",
+        "lines": [
+          "Command: deposit $100 to A. Event 1: A credited 100. State: A 100.",
+          "Command: deposit $20 to B. Event 2: B credited 20. State: A 100, B 20.",
+          "Command: transfer $30 from A to B. A has 100, so it is valid. Event 3: A debited 30. Event 4: B credited 30. State: A 70, B 50.",
+          "Command: transfer $90 from A to B. A has 70, so it is refused. No event is written.",
+          "Command: deposit $15 to A. Event 5: A credited 15. State: A 85, B 50.",
+          "Replay from an empty state: A = 100 − 30 + 15 = 85, and B = 20 + 30 = 50.",
+          "A's balance as of event 4: 100 − 30 = 70."
+        ]
+      }
+    },
+    {
+      "heading": "Replay and snapshots",
+      "paragraphs": [
+        "Rebuilding state by applying events from the beginning is called replay. It is what makes the state disposable, and it gets slower as the log grows.",
+        "At 1,000 events a second the log gains 86.4 million events a day and about 31.5 billion a year. A replay that applies a million events a second takes 86 seconds for a day of history and nearly nine hours for a year.",
+        "A snapshot fixes this. It is a saved copy of the state as of a known event number. To recover, load the latest snapshot and replay only the events after it. With a snapshot every hour that is at most 3.6 million events, under four seconds of replay.",
+        "Snapshots are an optimisation and can be deleted and rebuilt. Events cannot. So the log is the thing to protect: it is copied to several machines, usually with a consensus algorithm such as Raft, so that every copy holds the same events in the same order."
+      ]
+    },
+    {
+      "heading": "What you get: audit and reproducibility",
+      "paragraphs": [
+        "The usual check on money is reconciliation, which compares two totals and reports that they differ. An event log goes further: a replay shows which event made them differ.",
+        "Because nothing is overwritten, the log can answer questions an ordinary table cannot."
+      ],
+      "points": [
+        "Any past state: replay up to that moment.",
+        "An explanation for any number: list the events behind it.",
+        "Proof of correctness: recompute everything from event 1 and compare with what is being served.",
+        "Safe code changes: run the new version against real history and check that it produces the same balances.",
+        "Repair: if state was computed wrongly, fix the code and replay. If an event was wrong, append a correcting event, as an accountant adds a reversing entry and never erases one."
+      ]
+    },
+    {
+      "heading": "CQRS: separate models for writing and reading",
+      "paragraphs": [
+        "An event log is good to write to and poor to query. \"Show my last 20 transactions\" or \"which accounts are below $10\" would mean scanning it.",
+        "CQRS, command query responsibility segregation, splits the system in two. The write side accepts commands and appends events. The read side is one or more read models: tables or indexes, each built by consuming the events and shaped for one kind of query. A balance table, a per-user history and a search index can all follow the same log, live in different databases and scale separately. A new one can be added later and filled by replay.",
+        "The cost is that read models lag the log, usually by milliseconds, sometimes by seconds. This is eventual consistency: a user sends money and for a moment still sees the old balance. Common remedies are to return the new balance in the response to the command, to push the update to the client when the read model has it, or to make the read wait until the model has reached that event's number.",
+        "The two ideas are separable. CQRS without event sourcing is common: a primary database with a search index fed from its stream of changes."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "CQRS on top of an event log. Writes go in on the left. Each read model follows the log at its own pace and serves one kind of query.",
+        "nodes": [
+          { "id": "cmd", "label": "Command side", "column": 0, "note": "checks, appends" },
+          { "id": "log", "label": "Event log", "column": 1, "note": "source of truth" },
+          { "id": "v1", "label": "Balance view", "column": 2, "note": "one row per account" },
+          { "id": "v2", "label": "History view", "column": 2, "note": "per user, newest first" },
+          { "id": "v3", "label": "Reporting view", "column": 2, "note": "totals per day" },
+          { "id": "query", "label": "Query side", "column": 3, "note": "answers reads only" }
+        ],
+        "edges": [
+          { "from": "cmd", "to": "log", "label": "append events" },
+          { "from": "log", "to": "v1", "label": "consume" },
+          { "from": "log", "to": "v2", "label": "consume" },
+          { "from": "log", "to": "v3", "label": "consume" },
+          { "from": "v1", "to": "query" },
+          { "from": "v2", "to": "query", "label": "read" },
+          { "from": "v3", "to": "query" }
+        ]
+      }
+    },
+    {
+      "heading": "What it costs",
+      "paragraphs": [
+        "Event sourcing buys auditability with costs that are real and permanent."
+      ],
+      "points": [
+        "Read models are eventually consistent, and every screen that reads after a write has to allow for it.",
+        "Events live for ever, so their format does too. Code must keep reading every old version. Put a version number on each event and only ever add optional fields.",
+        "Storage grows without limit. 86.4 million events a day at 200 bytes each is about 17 GB a day and 6.3 TB a year. Move old events to cheap storage once a snapshot covers them.",
+        "One ordered log has one writer, which caps throughput. Scaling means a log per shard, and a transfer across shards then needs a saga.",
+        "Replay must not repeat side effects such as sending an email or calling a bank. Keep those outside the state machine.",
+        "Deleting personal data conflicts with a log that is never edited. A common answer is to encrypt each user's data with its own key and destroy the key."
+      ]
+    },
+    {
+      "heading": "When it is overkill",
+      "paragraphs": [
+        "Most data does not need its history. A user profile, a product catalogue or a settings page is better served by a table that is updated in place. If the need is only to know who changed what, an audit table written alongside each update is far less work.",
+        "Event sourcing earns its cost when the history is the product or the law requires it: ledgers and wallets, the order flow of an exchange, bookings where disputes are settled from the record. In an interview, reach for it when the requirements say audit, replay or reproducibility, and say what it costs when you do."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "The requirement is that any balance can be audited and reproduced, so I'll store every balance change as an immutable event and treat balances as derived state. Commands are validated in order by a deterministic state machine, snapshots keep recovery fast, and the event log is replicated with Raft. Reads come from separate read models built from the events, which are eventually consistent, so the response to a transfer returns the new balance itself.",
+    "mid": "You can explain that events are stored in an append-only log, that current state is rebuilt by replaying them, and that CQRS serves reads from a separate model.",
+    "senior": "You distinguish commands from events and explain why the state machine must be deterministic. You add snapshots with the replay arithmetic, say how the log is made durable, and describe read models and how the user is shielded from their lag. You raise event versioning, storage growth and side effects on replay, and you say plainly when a table with an audit log would do.",
+    "mistakes": [
+      "Calling a table with an updated-at column, or a message queue between services, event sourcing.",
+      "Editing or deleting events to fix a mistake, which destroys the property the design exists for.",
+      "Letting the state machine read the clock or call other services, so that a replay gives a different answer.",
+      "Ignoring that read models lag, and promising that a read straight after a write always shows it."
+    ]
+  },
+  "recap": [
+    "Event sourcing stores every change as an immutable event, and current state is derived by replay.",
+    "Commands can be refused; events are facts and are never edited, only corrected by new events.",
+    "Snapshots bound replay time, and only the event log must be durable.",
+    "CQRS serves reads from separate models built from the events, at the price of eventual consistency.",
+    "Use it where audit and reproducibility are requirements, and a plain table everywhere else."
+  ]
+}

@@ -1,0 +1,135 @@
+{
+  "id": "digital-wallet",
+  "title": "Design a Digital Wallet",
+  "summary": "A wallet service inside a payment platform that moves money between users' balances at very high volume, with a history that can be replayed and audited.",
+  "notesChapter": 27,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 1000000,
+    "given": [
+      "1 million transfers per second.",
+      "Each transfer has two legs: a debit on one account and a credit on another.",
+      "An ordinary relational database node handles about 1,000 transactions per second.",
+      "99.99% availability.",
+      "Any past balance must be reproducible by replaying history from the start."
+    ],
+    "notes": [
+      "1 million transfers × 2 legs = 2 million account updates/s.",
+      "2,000,000 ÷ 1,000 per node = 2,000 database nodes.",
+      "At 10,000 per node it is 2,000,000 ÷ 10,000 = 200 nodes, so raising what one node can do is a design goal.",
+      "99.99% of a year leaves 525,600 minutes × 0.0001 ≈ 53 minutes of downtime."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a digital wallet that supports balance transfers between users.",
+    "difficulty": "Advanced",
+    "topics": ["Distributed transactions", "Event sourcing", "Consensus"],
+    "clarify": [
+      { "ask": "Which operations are in scope?", "answer": "Only balance transfers from one wallet to another." },
+      { "ask": "How many transfers per second?", "answer": "1 million." },
+      { "ask": "How strict is correctness?", "answer": "Very. Money must never be lost or created. Transactional guarantees are enough." },
+      { "ask": "Do we need to prove that the balances are correct?", "answer": "Yes. Reconciliation only tells you that something is wrong, not why. We want to replay everything from the beginning and reconstruct any past balance." },
+      { "ask": "What availability do we need?", "answer": "99.99%." },
+      { "ask": "Do we handle foreign exchange?", "answer": "No. One currency." },
+      { "ask": "How much can one database node handle?", "answer": "Assume about 1,000 transactions per second for an ordinary relational node. Part of the job is to raise that, say to 10,000. Remember that a transfer has two legs, a debit and a credit, usually on different nodes." }
+    ],
+    "functional": [
+      { "text": "Transfer a balance from one wallet to another.", "keywords": ["transfer", "send money", "move money", "pay another"] },
+      { "text": "A transfer is all or nothing: the debit and the credit both happen, or neither does.", "keywords": ["all or nothing", "all-or-nothing", "atomic", "both legs", "neither", "transactional", "support transactions", "acid"] },
+      { "text": "History can be replayed from the start to reconstruct and check any balance.", "keywords": ["replay", "reproduc", "reconstruct", "audit", "history", "event sourc"] },
+      { "text": "A user can read their current balance.", "keywords": ["read+balance", "view+balance", "query+balance", "see+balance", "get+balance", "balance inquiry"], "must": false },
+      { "text": "A request repeated with the same transaction ID is applied only once.", "keywords": ["idempot", "duplicate", "only once", "exactly once", "exactly-once", "dedup"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Handles 1 million transfers per second.", "keywords": ["1 million", "1m", "million", "1,000,000", "tps", "throughput", "scal"] },
+      { "text": "Strictly correct: money is never lost or created, even when a node fails part-way through a transfer.", "keywords": ["correct", "consisten", "never lost", "lose money", "acid", "integrity", "accura"] },
+      { "text": "99.99% available.", "keywords": ["availab", "99.99", "four nines", "4 nines", "uptime"] },
+      { "text": "Reproducible: the same history always replays to the same balances.", "keywords": ["reproduc", "replay", "audit", "determinis", "traceab"], "must": false },
+      { "text": "Durable: an acknowledged transfer survives the loss of a node.", "keywords": ["durab", "persist", "survive", "no data loss", "replicat"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "The wallet takes 1 million transfers a second. Each transfer makes 2 account updates (a debit and a credit), and one database node handles 1,000 updates a second. How many database nodes?",
+        "unit": "nodes",
+        "min": 1700,
+        "max": 2300,
+        "hint": "Count updates, not transfers: 2 million a second.",
+        "working": "1,000,000 × 2 = 2 million updates a second. 2,000,000 ÷ 1,000 = 2,000 nodes."
+      },
+      {
+        "kind": "number",
+        "prompt": "Suppose each node can be pushed to 10,000 updates a second. For the same 2 million updates a second, how many nodes?",
+        "unit": "nodes",
+        "min": 170,
+        "max": 230,
+        "hint": "Divide 2 million by 10,000.",
+        "working": "2,000,000 ÷ 10,000 = 200 nodes. Ten times the throughput per node means a tenth of the machines, which is why the design works so hard on single-node speed."
+      },
+      {
+        "kind": "number",
+        "prompt": "The target is 99.99% availability. About how many minutes of downtime does that allow in a year of 525,600 minutes?",
+        "unit": "minutes",
+        "min": 45,
+        "max": 60,
+        "hint": "The allowance is 0.01% of the year, which is one ten-thousandth.",
+        "working": "525,600 × 0.0001 = 52.56, so about 53 minutes a year, or under 9 seconds a day."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/wallet/balance_transfer with the from account, the to account, the amount and the currency.", "keywords": ["post", "balance_transfer", "transfer", "from_account", "from account", "to_account"] },
+      { "text": "A transaction ID in the request is the idempotency key, so a retry cannot move the money twice.", "keywords": ["idempot", "transaction_id", "transaction id", "dedup", "uuid", "request id"] },
+      { "text": "The amount is a string, not a floating-point number, to keep precision.", "keywords": ["string", "float", "decimal", "precision", "integer", "cents"], "must": false },
+      { "text": "The response gives a status, such as success, and repeats the ID of the transfer.", "keywords": ["status", "success", "response"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A stateless wallet service receives transfers and coordinates them.", "keywords": ["wallet service", "stateless", "coordinator", "orchestrat", "api server"], "must": false, "why": "It holds no balances itself, so it scales by adding servers." },
+        { "text": "Accounts are partitioned across many nodes by a hash of the account ID.", "keywords": ["partition", "shard", "hash"], "why": "No single node can take 2 million updates a second." },
+        { "text": "A distributed transaction (two-phase commit, Try-Confirm/Cancel or a saga) covers the two legs of a transfer.", "keywords": ["distributed transaction", "two-phase", "two phase", "2pc", "tcc", "tc/c", "try-confirm", "saga"], "why": "The two accounts usually sit on different partitions, and the debit and credit must both happen or neither." },
+        { "text": "Event sourcing: a deterministic state machine validates each command, appends events to an immutable log and applies them to the balances.", "keywords": ["event sourc", "event log", "event store", "append-only", "append only", "immutable", "state machine"], "why": "Replaying the log reproduces any past balance, which is what an audit needs." },
+        { "text": "Each partition is a Raft group that replicates the event log to several nodes.", "keywords": ["raft", "paxos", "consensus", "replicat", "leader", "quorum"], "why": "The log is the source of truth, so it must survive the loss of a node with its order intact." },
+        { "text": "A separate read path (CQRS): read-only state machines follow the events and push results back through a reverse proxy.", "keywords": ["cqrs", "read-only", "read only", "read model", "read path", "reverse proxy", "query service"], "must": false, "why": "Balance queries and transfer results are served without slowing the write path." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Accounts A and C are on different partitions. How do you move $1 from A to C so that it either happens in full or does not happen at all?",
+        "points": [
+          { "text": "Use a distributed transaction protocol with a coordinator: two-phase commit, Try-Confirm/Cancel or a saga.", "keywords": ["two-phase", "two phase", "2pc", "tcc", "tc/c", "try-confirm", "try confirm", "saga"] },
+          { "text": "In Try-Confirm/Cancel and in a saga each step is its own local transaction, and a failure is undone by a compensating step, such as refunding A.", "keywords": ["compensat", "undo", "undone", "reverse", "refund", "roll back", "rollback"] },
+          { "text": "The debit from A always comes first, so C can never spend money that A has not yet given up.", "keywords": ["debit+first", "deduct+first", "debit+before", "deduct+before", "subtract+first", "withdraw+first", "reserve"] },
+          { "text": "Two-phase commit holds locks on both databases until the end and stalls if the coordinator dies, so it is the slowest choice.", "keywords": ["lock", "single point", "slow", "blocking", "contention"], "must": false }
+        ]
+      },
+      {
+        "prompt": "An auditor asks you to prove that a balance from six months ago was correct. How does the design make that possible?",
+        "points": [
+          { "text": "Event sourcing: every balance change is stored as an immutable event, in order, instead of keeping only the current balance.", "keywords": ["event sourc", "event log", "event store", "immutable", "append", "every change"] },
+          { "text": "The state machine is deterministic, so replaying the events from the start always produces the same balances.", "keywords": ["replay", "determinis", "re-run", "rerun", "recompute", "re-apply"] },
+          { "text": "Commands are requests that may fail validation; events are the validated facts, and it is the events that must be stored reliably.", "keywords": ["command", "validat", "fact"], "must": false },
+          { "text": "Periodic snapshots of the balances let a replay start from a recent snapshot instead of from the very first event.", "keywords": ["snapshot", "checkpoint", "saved balances"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The transaction coordinator dies after A has been debited but before C has been credited. What happens?",
+        "points": [
+          { "text": "The coordinator writes each step to a phase status table before acting, so the progress of every transfer survives the crash.", "keywords": ["phase status", "status table", "persist", "recorded", "records", "journal", "saved", "write-ahead"] },
+          { "text": "A restarted or replacement coordinator reads the table and finishes the transfer: it confirms by crediting C, or cancels by refunding A.", "keywords": ["resume", "recover", "restart", "confirm", "cancel", "refund", "compensat", "rollback"] },
+          { "text": "In between, the $1 is missing from both accounts, which is safe because nobody can spend it.", "keywords": ["in flight", "in-flight", "temporar", "inconsisten", "nobody can spend", "cannot be spent", "intermediate"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The leader node of one Raft group dies. What happens?",
+        "points": [
+          { "text": "The followers elect a new leader, and the group keeps working as long as a majority of its nodes are alive.", "keywords": ["elect", "new leader", "majority", "quorum", "follower", "failover", "fail over"] },
+          { "text": "No committed event is lost, because an event only counts once a majority of the nodes have it.", "keywords": ["no data loss", "not lost", "no committed", "replicated", "committed", "is lost", "nothing lost"], "must": false },
+          { "text": "A node that comes back rebuilds its balances from a snapshot plus the events since.", "keywords": ["snapshot", "replay", "rebuil", "catch up", "catches up"], "must": false }
+        ]
+      }
+    ]
+  }
+}

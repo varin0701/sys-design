@@ -1,0 +1,133 @@
+{
+  "id": "unique-id-generator",
+  "title": "Design a Unique ID Generator",
+  "summary": "A generator that hands out unique 64-bit IDs that sort by time, from many machines at once and with no central counter.",
+  "notesChapter": 7,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 10000,
+    "given": [
+      "IDs are unique, numeric and fit in 64 bits.",
+      "IDs sort by the time they were created.",
+      "The system must generate at least 10,000 IDs per second.",
+      "Generators run on up to 32 machines in each of up to 32 data centres.",
+      "The scheme must last for decades."
+    ],
+    "notes": [
+      "A 41-bit millisecond timestamp holds 2^41 ≈ 2.2 trillion ms. A year is about 31.5 billion ms, so it lasts about 69 years.",
+      "A 12-bit sequence gives 2^12 = 4,096 IDs per millisecond on one machine, about 4.1 million a second. The target of 10,000 a second is only 10 per millisecond.",
+      "5 bits for the data centre and 5 for the machine give 32 × 32 = 1,024 generators."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a unique ID generator for a distributed system.",
+    "difficulty": "Core",
+    "topics": ["Snowflake IDs", "Clock skew", "No coordination"],
+    "clarify": [
+      { "ask": "What must an ID look like?", "answer": "Numbers only, and it must fit in 64 bits." },
+      { "ask": "Unique across what?", "answer": "Across every machine and data centre. The same ID must never be issued twice." },
+      { "ask": "Do the IDs need to be in order?", "answer": "They must sort by creation time: an ID made in the evening is larger than one made that morning. They do not have to go up by exactly 1." },
+      { "ask": "How many IDs per second?", "answer": "At least 10,000 a second across the system. One machine can see bursts of a few thousand within a single millisecond." },
+      { "ask": "How many machines generate IDs?", "answer": "Plan for up to 32 data centres with up to 32 machines in each." },
+      { "ask": "How long must the scheme last?", "answer": "Decades. Millisecond precision is enough for the ordering." },
+      { "ask": "Can each ID come from one central service?", "answer": "Better not. There should be no single point of failure and no network call for every ID." }
+    ],
+    "functional": [
+      { "text": "IDs are unique across all machines and data centres.", "keywords": ["unique", "duplicate", "collision", "never repeat"] },
+      { "text": "IDs are numeric and fit in 64 bits.", "keywords": ["64", "numeric", "number", "integer", "bigint"] },
+      { "text": "IDs sort by the time they were created.", "keywords": ["sort", "order", "time", "increas", "monoton", "chronolog"] },
+      { "text": "IDs increase with time but need not be consecutive, so gaps are fine.", "keywords": ["consecutive", "gap", "not by 1", "by exactly 1", "sequential", "strictly"], "must": false },
+      { "text": "At least 10,000 IDs a second can be generated, on many machines at once.", "keywords": ["10,000", "10000", "10k", "per second", "throughput", "many machines"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Fast: an ID is made locally in well under a millisecond, with no network call.", "keywords": ["fast", "latency", "throughput", "local", "no network", "microsecond", "10,000", "10k"] },
+      { "text": "Highly available, with no single point of failure.", "keywords": ["availab", "single point", "spof", "fault", "redundan", "uptime"] },
+      { "text": "Scales by adding machines, which do not coordinate with each other to generate an ID.", "keywords": ["scal", "coordinat", "independent", "horizontal", "decentral"] },
+      { "text": "Correct ordering depends on machine clocks staying roughly in sync.", "keywords": ["clock", "ntp", "sync", "drift", "skew"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "The timestamp part has 41 bits and counts milliseconds from a chosen start date. About how many years until it runs out?",
+        "unit": "years",
+        "min": 60,
+        "max": 80,
+        "hint": "2 to the power 41 is about 2.2 trillion. A year is about 31.5 billion milliseconds.",
+        "working": "2^41 ≈ 2,199,000,000,000 ms. One year = 365 × 86,400 × 1,000 ≈ 31,536,000,000 ms. 2,199 billion ÷ 31.5 billion ≈ 69.7 years."
+      },
+      {
+        "kind": "number",
+        "prompt": "The sequence part has 12 bits and resets every millisecond. At most, about how many million IDs can one machine generate per second?",
+        "unit": "million IDs/s",
+        "min": 3.5,
+        "max": 4.7,
+        "hint": "2 to the power 12 IDs each millisecond, and 1,000 milliseconds in a second.",
+        "working": "2^12 = 4,096 IDs per millisecond. 4,096 × 1,000 = 4,096,000, about 4.1 million a second. The target of 10,000 a second is far below this."
+      },
+      {
+        "kind": "number",
+        "prompt": "5 bits identify the data centre and 5 bits identify the machine within it. How many generator machines can there be in total?",
+        "unit": "machines",
+        "min": 900,
+        "max": 1100,
+        "hint": "Each 5-bit field holds 2 to the power 5 values. Multiply the two.",
+        "working": "2^5 = 32 data centres and 2^5 = 32 machines in each. 32 × 32 = 1,024 machines."
+      }
+    ],
+    "api": [
+      { "text": "One call, nextId(), returns a new 64-bit integer.", "keywords": ["nextid", "next_id", "next id", "getid", "get_id", "generate", "new id", "/id"] },
+      { "text": "It is offered as a library inside each application server, or as a small internal service close to it.", "keywords": ["library", "in-process", "in process", "internal service", "embedded", "sidecar", "rpc"] },
+      { "text": "Each generator is given its data centre ID and machine ID when it starts.", "keywords": ["machine id", "worker id", "datacenter id", "data centre id", "data center id", "config", "startup", "when it starts"], "must": false },
+      { "text": "A helper splits an ID back into its timestamp and machine, which is useful for debugging.", "keywords": ["split", "pars", "decode", "extract", "debug"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Each generator builds the ID itself from separate bit fields, as Twitter's Snowflake does, with no shared database.", "keywords": ["snowflake", "bit field", "sections", "bit layout", "fields", "no shared"], "why": "Nothing central has to be called, so there is nothing central to fail or to slow each request." },
+        { "text": "A 41-bit timestamp, in milliseconds since a custom epoch, sits in the highest bits.", "keywords": ["timestamp", "41", "epoch", "millisecond"], "why": "With time in the highest bits, a later ID is always a larger number, so IDs sort by creation time." },
+        { "text": "10 bits identify the generator: 5 for the data centre and 5 for the machine.", "keywords": ["machine id", "worker id", "datacenter", "data centre", "data center", "node id", "10 bits", "5 bits"], "why": "Two machines working in the same millisecond still produce different IDs." },
+        { "text": "A 12-bit sequence number goes up by one for each ID made in the same millisecond and returns to zero when the millisecond changes.", "keywords": ["sequence", "counter", "12 bit", "12-bit"], "why": "It lets one machine make up to 4,096 different IDs within a single millisecond." },
+        { "text": "The first bit is a sign bit kept at 0, which brings the total to 1 + 41 + 10 + 12 = 64 bits.", "keywords": ["sign", "first bit", "positive", "unused bit", "1 bit"], "must": false, "why": "The ID stays positive in languages whose 64-bit integers are signed." },
+        { "text": "Machine IDs are assigned so that no two running generators share one, by configuration or a coordination service such as ZooKeeper.", "keywords": ["zookeeper", "etcd", "assign", "config", "coordinat", "registry", "lease"], "must": false, "why": "Two generators with the same machine ID would hand out the same IDs." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Why not use database auto-increment, a ticket server or UUIDs? Say what is wrong with each for these requirements.",
+        "points": [
+          { "text": "Auto-increment across several database masters is hard to scale when servers are added or removed, and its IDs do not sort by time across servers.", "keywords": ["increment+scal", "increment+time", "increment+sort", "increment+order", "increment+add", "multi-master", "multi master"] },
+          { "text": "UUIDs need no coordination, but they are 128 bits, not 64, and do not sort by time.", "keywords": ["uuid+128", "uuid+64", "uuid+sort", "uuid+order", "uuid+long", "uuid+numeric"] },
+          { "text": "A ticket server is simple and gives numeric IDs, but it is a single point of failure, and running several brings back the problem of keeping them in step.", "keywords": ["ticket+single point", "ticket+spof", "ticket+fail", "ticket+bottleneck", "ticket+down", "central+single point", "central+fail"] },
+          { "text": "The Snowflake layout meets every requirement: 64 bits, numeric, sorted by time and generated without coordination.", "keywords": ["snowflake", "every requirement", "all the requirements", "meets"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Many IDs are requested from one machine within the same millisecond, and later that machine's clock jumps backwards. How do IDs stay unique and in order?",
+        "points": [
+          { "text": "Within one millisecond the sequence number is incremented for each ID, and it resets to zero when the millisecond changes.", "keywords": ["sequence", "counter", "increment"] },
+          { "text": "If all 4,096 sequence values are used up in one millisecond, the generator waits for the next millisecond.", "keywords": ["wait", "next millisecond", "block", "sleep", "spin", "overflow", "exhaust", "used up"] },
+          { "text": "The generator remembers the last timestamp it used. If the clock reads earlier than that, it refuses to issue IDs until the clock has caught up.", "keywords": ["last timestamp", "previous timestamp", "refuse", "reject", "error", "caught up", "catches up", "stop issuing"] },
+          { "text": "NTP keeps clocks close, but IDs from different machines are only roughly in time order.", "keywords": ["ntp", "roughly", "approximately", "k-sorted", "drift", "skew"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A generator machine dies. What happens?",
+        "points": [
+          { "text": "The other generators keep working, because generators share no state. Callers are sent to another machine.", "keywords": ["other generators", "another generator", "another machine", "share no state", "no shared state", "independent", "stateless", "keep working"] },
+          { "text": "A replacement must start with a machine ID that no running generator is using.", "keywords": ["machine id", "worker id", "zookeeper", "lease", "reuse", "replacement"] },
+          { "text": "IDs already issued stay valid. The only effect is a gap, which the requirements allow.", "keywords": ["gap", "already issued", "stay valid", "nothing is lost", "no ids are lost"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Two machines are started by mistake with the same machine ID. What goes wrong, and how do you prevent it?",
+        "points": [
+          { "text": "Both can produce the same timestamp, machine ID and sequence, so they issue duplicate IDs.", "keywords": ["duplicate", "collision", "collide", "identical", "clash", "same id"] },
+          { "text": "Machine IDs are claimed from a coordination service such as ZooKeeper, which will not give the same one to two live machines.", "keywords": ["zookeeper", "etcd", "coordinat", "lease", "claim", "registry", "ephemeral", "lock"] },
+          { "text": "A unique constraint in the database catches any duplicate that slips through, and an alert reports it.", "keywords": ["unique constraint", "primary key", "constraint", "detect", "alert", "monitor"], "must": false }
+        ]
+      }
+    ]
+  }
+}

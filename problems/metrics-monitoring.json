@@ -1,0 +1,134 @@
+{
+  "id": "metrics-monitoring",
+  "title": "Design a Metrics Monitoring and Alerting System",
+  "summary": "An internal system that collects operational metrics from a large fleet of servers, stores them as time series, shows them on dashboards, and alerts people when something goes wrong.",
+  "notesChapter": 20,
+  "scale": {
+    "readWriteRatio": 0.1,
+    "designTrafficRps": 1000000,
+    "given": [
+      "The system watches 1,000 server pools of 100 machines each, with about 100 metrics per machine.",
+      "Every metric is sampled every 10 seconds.",
+      "A data point is about 16 bytes before compression.",
+      "Data is kept for one year: raw for 7 days, at 1-minute resolution for 30 days, then at 1-hour resolution.",
+      "Alerts go out by email, phone, PagerDuty and webhooks."
+    ],
+    "notes": [
+      "1,000 pools × 100 machines × 100 metrics = 10 million time series.",
+      "10 million series ÷ 10 seconds = 1 million data points/s to write.",
+      "1 million × 16 bytes = 16 MB/s × 86,400 ≈ 1.4 TB a day × 7 days ≈ 9.7 TB of raw data before compression."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a metrics monitoring and alerting system.",
+    "difficulty": "Advanced",
+    "topics": ["Time-series data", "Pull vs push", "Alerting"],
+    "clarify": [
+      { "ask": "Who is it for: internal use, or a product sold to other companies?", "answer": "Internal use only, for one large company." },
+      { "ask": "Which metrics do we collect?", "answer": "Operational metrics: CPU load, memory, disk space, and higher-level ones like requests per second. Business metrics are out of scope." },
+      { "ask": "How big is the infrastructure being monitored?", "answer": "It serves 100 million daily users from 1,000 server pools of 100 machines each, with about 100 metrics per machine." },
+      { "ask": "How often is a metric sampled, and how big is a data point?", "answer": "Every 10 seconds. A data point is about 16 bytes before compression: a timestamp and a value." },
+      { "ask": "How long is the data kept?", "answer": "One year." },
+      { "ask": "May older data be stored at a lower resolution?", "answer": "Yes. Keep raw data for 7 days, roll it up to 1-minute resolution for 30 days, and to 1-hour resolution after that." },
+      { "ask": "Which alert channels?", "answer": "Email, phone, PagerDuty and webhooks." },
+      { "ask": "Do we collect logs or support distributed tracing?", "answer": "No to both." }
+    ],
+    "functional": [
+      { "text": "Collect operational metrics such as CPU load, memory, disk space and request rate from every machine.", "keywords": ["collect", "gather", "ingest", "scrape", "cpu", "emit"] },
+      { "text": "Store the metrics as time series for one year.", "keywords": ["time series", "time-series", "store", "retention", "retain", "history", "one year", "1 year"] },
+      { "text": "Query the data and show it on dashboards.", "keywords": ["dashboard", "graph", "chart", "visuali", "query", "grafana"] },
+      { "text": "Send alerts by email, phone, PagerDuty or webhook when a rule is met.", "keywords": ["alert", "notif", "pagerduty", "webhook", "on-call"] },
+      { "text": "Roll older data up to a lower resolution: raw for 7 days, 1-minute for 30 days, 1-hour after that.", "keywords": ["roll", "down-sampl", "downsampl", "resolution", "coarse"], "must": false },
+      { "text": "Logs and distributed tracing are out of scope.", "keywords": ["logs", "tracing", "traces", "out of scope"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Scalable: it can take on more metrics and more alerts.", "keywords": ["scal", "more metrics", "10 million", "growth", "horizontal"] },
+      { "text": "Low latency for dashboard and alert queries.", "keywords": ["latency", "low-latency", "fast quer", "quick", "responsive", "real-time", "real time"] },
+      { "text": "Reliable: a critical alert is never missed.", "keywords": ["reliab", "miss", "availab", "fault", "dependab"] },
+      { "text": "Flexible: parts can be swapped as new technology appears.", "keywords": ["flexib", "extens", "swap", "pluggable", "integrat"], "must": false },
+      { "text": "Losing an occasional data point is acceptable.", "keywords": ["occasional", "acceptable", "data loss", "tolera", "lossy", "best effort", "best-effort"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "There are 1,000 server pools of 100 machines each, and each machine reports about 100 metrics. How many time series is that?",
+        "unit": "million time series",
+        "min": 8.5,
+        "max": 11.5,
+        "hint": "Multiply the three numbers.",
+        "working": "1,000 × 100 = 100,000 machines. 100,000 × 100 metrics = 10 million time series."
+      },
+      {
+        "kind": "number",
+        "prompt": "Each of 10 million time series is sampled every 10 seconds. About how many data points per second must the system write?",
+        "unit": "points/s",
+        "min": 850000,
+        "max": 1150000,
+        "hint": "Each series produces one point every 10 seconds, so divide by 10.",
+        "working": "10,000,000 ÷ 10 = 1 million data points per second, a steady write load that never stops."
+      },
+      {
+        "kind": "number",
+        "prompt": "A data point takes about 16 bytes before compression. At 1 million points a second, about how many terabytes of raw data build up over the 7 days it is kept at full resolution?",
+        "unit": "TB",
+        "min": 8.2,
+        "max": 11.2,
+        "hint": "16 MB a second, times 86,400 seconds in a day, times 7 days. One terabyte is a million megabytes.",
+        "working": "1,000,000 × 16 bytes = 16 MB a second. 16 MB × 86,400 ≈ 1.4 TB a day. 1.4 TB × 7 ≈ 9.7 TB. Compression and rolling up older data shrink this a great deal."
+      }
+    ],
+    "api": [
+      { "text": "Ingestion: each data point is a metric name, a set of labels, a timestamp and a value, scraped from a metrics endpoint on the machine or pushed by an agent.", "keywords": ["label", "tag", "timestamp", "metric name", "metrics endpoint", "line protocol"] },
+      { "text": "Query: fetch a metric by name and labels over a time range, with an aggregation such as average or sum, in a time-series query language.", "keywords": ["query", "time range", "range", "aggregat", "promql", "flux"] },
+      { "text": "Alert rules are configuration: an expression, a threshold, how long it must hold, a severity and where to send it.", "keywords": ["rule", "threshold", "expression", "severity", "yaml", "config"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Metrics collectors gather data points from the machines, by pulling them or by receiving pushes from agents.", "keywords": ["collector", "agent", "pull", "push", "scrape", "exporter"], "why": "A dedicated collection tier can be scaled on its own and hides the sources from the rest of the system." },
+        { "text": "A time-series database such as InfluxDB or Prometheus stores the data.", "keywords": ["time-series", "time series", "tsdb", "influx", "prometheus", "opentsdb", "timestream"], "why": "The load is constant heavy writes plus bursts of reads over recent data, aggregated by label, which general-purpose databases handle poorly." },
+        { "text": "A query service sits between the database and its readers, the dashboards and the alerting system.", "keywords": ["query service", "query layer", "query cache", "dashboard", "grafana", "visuali"], "why": "It decouples the readers from the database, so the database can be changed, and gives a place to cache results." },
+        { "text": "An alerting system checks rules against the data on a schedule and sends notifications to email, phone, PagerDuty or webhooks.", "keywords": ["alert", "rule", "notif", "pagerduty", "on-call"], "why": "Alerting is the reason the system exists: someone has to be told when a number goes wrong." },
+        { "text": "A queue such as Kafka sits between the collectors and the database.", "keywords": ["kafka", "queue", "buffer", "stream process", "flink"], "must": false, "why": "It keeps data safe when the database is slow or down, and separates collecting from processing." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Pull or push: how do metrics get from 100,000 machines to the collectors, and how do you run many collectors without collecting anything twice?",
+        "points": [
+          { "text": "Pull: collectors scrape a metrics endpoint on each machine, and learn the list of machines from service discovery such as etcd or ZooKeeper.", "keywords": ["pull", "scrape", "metrics endpoint", "service discovery", "etcd", "zookeeper"] },
+          { "text": "Push: an agent on each machine sends metrics to collectors behind a load balancer, which suits short-lived jobs and networks the collector cannot reach into.", "keywords": ["push", "agent", "daemon", "short-lived", "short lived", "firewall"] },
+          { "text": "With pull, collectors sit on a consistent hash ring so that each machine is scraped by exactly one collector.", "keywords": ["consistent hash", "hash ring", "exactly one", "one collector", "shard", "assign"] },
+          { "text": "States a trade-off: pull makes a dead machine obvious and is easy to debug, while push cannot tell a dead machine from a network problem.", "keywords": ["trade", "debug", "dead", "health", "down", "authentic"], "must": false }
+        ]
+      },
+      {
+        "prompt": "You take in a million data points a second and keep a year of history. How do you keep storage and query cost under control?",
+        "points": [
+          { "text": "Use a database built for time series, which keeps recent data in memory and indexes by label, since most queries are for the last day.", "keywords": ["time-series", "time series", "tsdb", "influx", "prometheus", "recent data", "in memory"] },
+          { "text": "Compress the data, for example by storing the difference between successive timestamps instead of full timestamps.", "keywords": ["compress", "delta", "encod", "difference", "gorilla"] },
+          { "text": "Down-sample by age: raw for 7 days, 1-minute points for 30 days, 1-hour points up to a year.", "keywords": ["down-sampl", "downsampl", "roll up", "roll-up", "rollup", "resolution", "1-minute", "1-hour"] },
+          { "text": "Move old data to cold storage, cache common queries, and keep the number of distinct label values low.", "keywords": ["cold stor", "archive", "cache", "cardinality", "label values"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The time-series database is down for ten minutes. What happens to incoming metrics and to alerting?",
+        "points": [
+          { "text": "A queue such as Kafka in front of the database retains the data points, and the consumers write them once the database is back, so the graphs have no gap.", "keywords": ["kafka", "queue", "buffer", "retain", "replay", "backlog"] },
+          { "text": "Alert rules cannot be evaluated while there is no data, so the database is replicated and the monitoring system is itself watched from outside.", "keywords": ["replic", "standby", "failover", "no data", "watched from outside", "monitor the monitor", "dead man", "heartbeat"] },
+          { "text": "Without a queue the collectors can only buffer briefly and then drop data, which is tolerable for metrics but leaves a gap.", "keywords": ["drop", "gap", "tolerable", "lose", "in memory"], "must": false }
+        ]
+      },
+      {
+        "prompt": "An outage makes hundreds of machines trip the same alert at once. How do you avoid flooding the on-call engineer and still make sure the alert arrives?",
+        "points": [
+          { "text": "The alert manager deduplicates and merges related alerts into one notification.", "keywords": ["dedup", "de-dup", "merge", "group", "collapse", "one notification", "single notification"] },
+          { "text": "Alert state is kept in a store and sending is retried, so each notification is delivered at least once.", "keywords": ["retry", "retried", "retries", "at least once", "at-least-once", "alert store", "alert state"] },
+          { "text": "Alerts go through a queue to separate consumers for each channel, so a slow email server does not delay a page.", "keywords": ["kafka", "queue", "channel", "per-channel", "consumer"], "must": false }
+        ]
+      }
+    ]
+  }
+}

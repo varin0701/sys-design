@@ -1,0 +1,205 @@
+{
+  "id": "redundancy-and-failover",
+  "track": "patterns",
+  "group": "Staying correct and available",
+  "order": 21,
+  "title": "Redundancy, failover and health checks",
+  "summary": "Run more than one of everything, notice quickly when one dies, and switch to the spare without losing data or ending up with two machines in charge.",
+  "minutes": 16,
+  "notesChapters": [1, 6, 12, 28],
+  "usedIn": ["key-value-store", "payment-system", "stock-exchange", "distributed-message-queue", "object-storage"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Hardware fails, deploys go wrong, cables get cut. With enough machines running for long enough, something is always broken. A design is judged by what its users notice when that happens.",
+        "A single point of failure is any one part whose loss takes the whole system down. The design below has two: the only app server and the only database.",
+        "Redundancy means running more than one of each part, so another can do the work when one dies. Failover is the act of switching to the spare. Health checks are how the system notices that it should. The three belong together, because a spare that nothing switches to is no help."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "One app server and one database at 600 requests a second. The app server has died, and every request fails although the database is healthy.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "app", "type": "appServer" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "app"],
+          ["app", "db"]
+        ],
+        "trafficRps": 600,
+        "killed": ["app"]
+      }
+    },
+    {
+      "heading": "Finding the single points of failure",
+      "paragraphs": [
+        "Trace a request from the user to the data and, at each box, ask what happens if it disappears. Then ask the same about things that are not boxes: the data centre, the network link, the configuration service every server reads at start-up.",
+        "Stateless parts are the easy ones. A stateless server keeps nothing between requests that another server lacks, so any of them can take any request. Run several behind a load balancer and losing one only removes capacity.",
+        "Stateful parts are hard. A database cannot be replaced by an empty one. It needs a replica, a second machine that receives a continuous copy of its data, and a way to turn that replica into the new primary. Each part has a usual answer."
+      ],
+      "points": [
+        "Load balancer: a pair sharing one address, which the standby takes over.",
+        "App servers: at least one more than the load needs.",
+        "Cache: several nodes, and a database that survives losing one of them.",
+        "Database: a primary with replicas, and a tested way to promote one.",
+        "Queue: brokers that copy each message to another broker before acknowledging it."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "Three app servers behind a load balancer at 1,200 requests a second, with one dead. The load balancer sends its share to the other two, which take 600 each, and nothing fails.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"]
+        ],
+        "trafficRps": 1200,
+        "killed": ["app2"]
+      }
+    },
+    {
+      "heading": "Counting nines",
+      "paragraphs": [
+        "Availability is the share of time a system is working. It is quoted in nines, and each extra nine divides the allowed downtime by ten.",
+        "Parts in series, where a request needs all of them, multiply. A load balancer at 99.99%, one app server at 99.9% and one database at 99.9% give 0.9999 × 0.999 × 0.999 = 99.79%, about 18 hours down a year. A chain is always worse than its weakest link.",
+        "Parts in parallel, where any one will do, multiply their failure rates instead. Two app servers that are each down 0.1% of the time are both down 0.1% × 0.1% = 0.0001% of the time, which is 99.9999% available.",
+        "Give the app tier and the database a second copy each and the chain becomes 0.9999 × 0.999999 × 0.999999 = 99.99%, about 53 minutes a year. The load balancer is now the weakest part. This arithmetic assumes that failures are independent and failover is instant. A bad deploy or a shared power supply breaks every copy together, so treat the result as an upper limit."
+      ],
+      "table": {
+        "columns": ["Availability", "Downtime per year", "Downtime per day"],
+        "rows": [
+          ["99%", "3.65 days", "14.4 minutes"],
+          ["99.9%", "8.8 hours", "86 seconds"],
+          ["99.99%", "53 minutes", "8.6 seconds"],
+          ["99.999%", "5.3 minutes", "0.9 seconds"]
+        ]
+      }
+    },
+    {
+      "heading": "Active-passive and active-active",
+      "paragraphs": [
+        "There are two ways to arrange the spare. In active-passive, one node does the work and a standby waits. A hot standby is running and up to date, and takes over in seconds. A cold one must be started and loaded first, which takes minutes or longer. In active-active, every node takes traffic all the time.",
+        "Active-active only works with headroom. Three servers each taking 600 of a possible 1,000 requests a second leave 900 each for two survivors, which is 90% and close to failing. To lose one of three and stay under 70%, each must normally run below 47%.",
+        "Databases are usually active-passive, because two primaries accepting writes to the same row need rules for settling conflicts, and those rules lose data or surprise users."
+      ],
+      "table": {
+        "columns": ["Aspect", "Active-passive", "Active-active"],
+        "rows": [
+          ["Normally", "One works, one waits", "All share the load"],
+          ["When a node dies", "The standby is promoted", "Survivors absorb its share"],
+          ["Cost", "Idle capacity", "Headroom on every node"],
+          ["Hard part", "Detecting failure and switching safely", "Two nodes changing the same data"],
+          ["Typical use", "Database primary and standby", "Stateless app servers"]
+        ]
+      }
+    },
+    {
+      "heading": "Health checks and heartbeats",
+      "paragraphs": [
+        "Nothing fails over until something notices. A health check is a probe from outside: the load balancer requests a small page such as /health from every server every few seconds, and stops routing to one that fails several times in a row. A heartbeat runs the other way: each node sends an \"I am alive\" message on a schedule, and a node that stays quiet for longer than a timeout is presumed dead.",
+        "The timeout decides how long users see errors. In the three-server design each server takes 400 requests a second. Checking every 5 seconds and removing a server after 3 misses means 15 seconds of failures, about 6,000 requests. Checking every 2 seconds with 2 misses cuts that to 4 seconds and 1,600 requests.",
+        "Shorter is not free. A server that pauses for a few seconds, or sits behind a slow link, looks the same as a dead one. Too short a timeout removes healthy servers and piles their load onto the rest. For app servers a wrong guess is cheap, so be quick. For a database primary a wrong guess risks two primaries, so wait longer and require more than one observer to agree.",
+        "Keep the check shallow. If /health tests the database, one database hiccup marks every app server unhealthy at once."
+      ]
+    },
+    {
+      "heading": "Failover and failback for a database",
+      "paragraphs": [
+        "Promoting a replica has four steps: detect that the primary is gone, pick the replica with the most recent data, promote it, and point clients at it through a DNS change, a moved IP address or a proxy. Managed databases typically take one to two minutes.",
+        "Two things go wrong. If replication is asynchronous, meaning the primary confirms a write before the replica has it, the last few writes can be missing on the new primary. Synchronous replication closes that gap and makes every write wait for the replica.",
+        "And if the old primary was slow, not dead, it may return still accepting writes. Two primaries at once is called split brain. It is prevented by fencing: cutting the old primary off before the new one starts.",
+        "Two targets set the budget. The recovery time objective, RTO, is how long the system may be down. The recovery point objective, RPO, is how much recent data may be lost.",
+        "Failback is the return trip. The repaired machine rejoins as a replica, catches up, and stays a replica unless there is a reason to switch again. Every switch is a small outage, so rehearse failover regularly and at quiet times."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "The primary database has died and the replica has not been promoted yet. Reads carry on from the replica. Every write fails: about 12 a second, 1% of the traffic.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "db", "type": "database", "label": "Primary" },
+          { "id": "replica", "type": "readReplica" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"],
+          ["db", "replica"]
+        ],
+        "trafficRps": 1200,
+        "killed": ["db"]
+      }
+    },
+    {
+      "heading": "Zones and regions",
+      "paragraphs": [
+        "A whole data centre can fail: power, cooling, a severed fibre. Cloud providers divide each region, a geographic area such as Ireland, into availability zones, which are separate data centres a millisecond or two apart.",
+        "Spreading across three zones is the standard first step. Zones are close enough for synchronous replication, so a zone can be lost with no data lost. Capacity must allow for it: each zone has to be able to carry half the total load, not a third.",
+        "A second region protects against a regional outage and puts servers nearer to distant users, with DNS sending each user to the closest healthy region. Regions are tens to hundreds of milliseconds apart, so replication between them is asynchronous and the second region can be seconds behind. It roughly doubles the cost and is the hardest setup to test."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "One region with three zones, and a second region as a distant standby. The replicas in zones B and C are copied to synchronously, so any one zone can be lost without losing data.",
+        "nodes": [
+          { "id": "users", "label": "Users", "column": 0 },
+          { "id": "lb", "label": "Load balancer", "column": 1, "note": "spans all three zones" },
+          { "id": "za", "label": "Zone A", "column": 2, "note": "app servers, primary" },
+          { "id": "zb", "label": "Zone B", "column": 2, "note": "app servers, sync replica" },
+          { "id": "zc", "label": "Zone C", "column": 2, "note": "app servers, sync replica" },
+          { "id": "region", "label": "Second region", "column": 3, "note": "async replica, behind" }
+        ],
+        "edges": [
+          { "from": "users", "to": "lb" },
+          { "from": "lb", "to": "za" },
+          { "from": "lb", "to": "zb" },
+          { "from": "lb", "to": "zc" },
+          { "from": "za", "to": "region", "label": "asynchronous copy" }
+        ]
+      }
+    },
+    {
+      "heading": "Knowing when to stop, and degrading gracefully",
+      "paragraphs": [
+        "Redundancy has a price: extra hardware for each protected part, often double, replication lag, and failover logic that is itself a source of outages. An internal report that can be down for an hour does not need what a payment path needs. Match the spending to the availability target.",
+        "Redundancy also runs out eventually, and a dependency you do not control will fail. The last defence is to do less, not nothing."
+      ],
+      "points": [
+        "Serve slightly old data from a cache when the database is unreachable.",
+        "Go read-only: let users browse while writes are refused or queued.",
+        "Switch off optional features, such as recommendations, and keep the core path.",
+        "Put a timeout on every call and stop calling a dependency that keeps failing, a pattern called a circuit breaker, so one slow service does not tie up every thread.",
+        "Shed load: reject some requests early so the rest succeed."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "The target is 99.99%, about 53 minutes of downtime a year, so nothing on the request path can be a single machine. The app servers are stateless and active-active across three zones with room to lose one zone, and the database is a primary with a synchronous standby in another zone that is promoted automatically. For the database I'd rather wait about 30 seconds before failing over than risk two primaries.",
+    "mid": "You notice single points of failure and remove them: several app servers behind a load balancer, a database replica, and health checks that take dead servers out of rotation.",
+    "senior": "You turn the availability target into a downtime budget and show how parts in series and in parallel get there. You size headroom so that losing a node or a zone does not overload the rest. For stateful parts you describe detection, promotion, redirecting clients and fencing, and say what data asynchronous replication can lose. You state the RTO and RPO, and say what the system does when redundancy is exhausted.",
+    "mistakes": [
+      "Adding replicas without saying how a failure is detected or what promotes the replica.",
+      "Running three servers at 90% and calling it redundant, when losing one overloads the other two.",
+      "Forgetting that the load balancer, DNS or a coordination service is itself a single point of failure.",
+      "Multiplying availabilities as if failures were independent, when one bad deploy takes out every copy."
+    ]
+  },
+  "recap": [
+    "A single point of failure is any part whose loss stops the system, and you find them by walking the request path.",
+    "Availability multiplies down in series and improves in parallel, but only if failures are independent.",
+    "Stateless tiers run active-active with headroom; databases are usually active-passive with promotion.",
+    "Detection time is the check interval times the misses allowed: too long loses requests, too short causes false failovers.",
+    "When redundancy runs out, degrade: old data, read-only mode, fewer features."
+  ]
+}

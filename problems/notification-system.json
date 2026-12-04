@@ -1,0 +1,136 @@
+{
+  "id": "notification-system",
+  "title": "Design a Notification System",
+  "summary": "A service that other services call to send push notifications, SMS messages and emails to users through third-party providers.",
+  "notesChapter": 10,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 185,
+    "given": [
+      "10 million push notifications, 1 million SMS messages and 5 million emails a day.",
+      "Soft real time: delivery should be quick, but a short delay under heavy load is acceptable.",
+      "Users can opt out of any channel.",
+      "Every notification is logged as a record of about 1 KB, kept for 30 days."
+    ],
+    "notes": [
+      "10 + 1 + 5 = 16 million notifications a day ÷ 86,400 ≈ 185 a second on average. Campaigns make the peaks much higher.",
+      "16 million × 1 KB = 16 GB of log a day. Over 30 days that is 480 GB.",
+      "1 million SMS a day ÷ 86,400 ≈ 11.6 a second. A 10-minute provider outage (600 s) leaves about 7,000 SMS waiting in the queue."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a notification system.",
+    "difficulty": "Core",
+    "topics": ["Message queues", "Third-party providers", "Retries", "Deduplication"],
+    "clarify": [
+      { "ask": "Which kinds of notification?", "answer": "Push notifications, SMS messages and email." },
+      { "ask": "Does it have to be real time?", "answer": "Soft real time. Users should get a notification as soon as possible, but a short delay under heavy load is acceptable." },
+      { "ask": "Which devices?", "answer": "iOS, Android, and laptop or desktop." },
+      { "ask": "What triggers a notification?", "answer": "Client applications can trigger one, and they can also be scheduled on the server side." },
+      { "ask": "Can users opt out?", "answer": "Yes. A user who opts out of a channel receives nothing more on it." },
+      { "ask": "How many notifications a day?", "answer": "10 million push notifications, 1 million SMS messages and 5 million emails." },
+      { "ask": "Do we keep a record of what was sent?", "answer": "Yes. Log every notification as a record of about 1 KB and keep it for 30 days." },
+      { "ask": "Do we deliver to devices ourselves?", "answer": "No. Use third-party providers for the last step, and expect them to be slow or unavailable at times." }
+    ],
+    "functional": [
+      { "text": "Send notifications over three channels: push, SMS and email.", "keywords": ["push", "sms", "email", "channel"] },
+      { "text": "Other services trigger notifications through an API, either straight away or on a schedule.", "keywords": ["trigger", "api", "schedul", "cron", "event"] },
+      { "text": "Respect user settings: someone who has opted out of a channel gets nothing on it.", "keywords": ["opt", "setting", "preference", "unsubscribe", "disable"] },
+      { "text": "Reach iOS, Android and desktop devices.", "keywords": ["ios", "android", "desktop", "platform", "device"], "must": false },
+      { "text": "Build messages from reusable templates.", "keywords": ["template", "placeholder", "preformatted"], "must": false },
+      { "text": "Track what happened to each notification: sent, delivered, opened, clicked.", "keywords": ["track", "delivered", "open rate", "click", "analytic", "status"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Soft real time: normally delivered within seconds, with a short delay allowed under heavy load.", "keywords": ["real time", "real-time", "latency", "delay", "fast", "seconds", "timely"] },
+      { "text": "Reliable: an accepted notification is not lost, and failed sends are retried.", "keywords": ["reliab", "lost", "lose", "retry", "retries", "retried", "at-least-once", "durab"] },
+      { "text": "Scalable: handles millions a day and sudden bursts.", "keywords": ["scal", "burst", "spike", "million", "horizontal", "throughput"] },
+      { "text": "Highly available, with no single point of failure.", "keywords": ["availab", "single point", "spof", "fault"], "must": false },
+      { "text": "Avoids sending the same notification twice.", "keywords": ["twice", "duplicate", "dedup", "idempot", "exactly once"], "must": false },
+      { "text": "Does not flood a user: the number sent to each user is rate limited.", "keywords": ["flood", "rate limit", "frequency", "too many", "spam"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "10 million push notifications, 1 million SMS and 5 million emails a day. About how many notifications per second on average?",
+        "unit": "notifications/s",
+        "min": 160,
+        "max": 215,
+        "hint": "Add them up to 16 million a day, then divide by 86,400 seconds.",
+        "working": "10 + 1 + 5 = 16 million a day. 16,000,000 ÷ 86,400 ≈ 185 notifications per second on average."
+      },
+      {
+        "kind": "number",
+        "prompt": "16 million notifications a day are each logged as a record of about 1 KB, and the log is kept for 30 days. About how big is the log, in gigabytes?",
+        "unit": "GB",
+        "min": 410,
+        "max": 550,
+        "hint": "16 million × 1 KB is 16 GB a day. One gigabyte is a million kilobytes.",
+        "working": "16,000,000 × 1 KB = 16 GB a day. 16 GB × 30 days = 480 GB."
+      },
+      {
+        "kind": "number",
+        "prompt": "The SMS provider is unreachable for 10 minutes. At 1 million SMS a day, about how many messages build up in the SMS queue?",
+        "unit": "messages",
+        "min": 6000,
+        "max": 8000,
+        "hint": "1 million a day is about 11.6 a second. 10 minutes is 600 seconds.",
+        "working": "1,000,000 ÷ 86,400 ≈ 11.6 SMS per second. 11.6 × 600 seconds ≈ 7,000 messages waiting."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/notifications sends a notification. It carries the recipient, the channel and the content or template, and returns a notification ID straight away while delivery continues in the background.", "keywords": ["post", "send", "/notif", "202", "notification id", "async"] },
+      { "text": "Each request carries an event ID, so a call that is retried does not send the notification twice.", "keywords": ["event id", "event_id", "idempot", "dedup", "request id"] },
+      { "text": "Only authenticated services may call it, using an app key and secret.", "keywords": ["auth", "app key", "appkey", "secret", "api key"], "must": false },
+      { "text": "Other endpoints register a device token and update a user's notification settings.", "keywords": ["device token", "register", "setting", "preference", "opt"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Stateless notification servers behind a load balancer offer the API, validate each request, check the user's settings and look up contact details.", "keywords": ["notification server", "notification service", "api server", "stateless", "load balancer", "validat"], "why": "One entry point lets any service send a notification without knowing about providers, and stateless servers scale by adding machines." },
+        { "text": "A message queue for each channel: iOS push, Android push, SMS and email.", "keywords": ["queue", "kafka", "sqs", "rabbit", "broker", "buffer"], "why": "Queues absorb bursts, and a slow or failed provider holds up only its own channel." },
+        { "text": "Workers pull events from the queues and call the provider, retrying when a send fails.", "keywords": ["worker", "consumer", "pull", "sender"], "why": "Sending is a slow network call, so workers are scaled separately for each channel." },
+        { "text": "Third-party providers do the delivery: APNs for iOS, FCM for Android, an SMS service such as Twilio and an email service such as SendGrid.", "keywords": ["apns", "fcm", "firebase", "twilio", "sendgrid", "third-party", "third party", "provider"], "why": "Only Apple and Google can push to their devices, and SMS and email delivery are specialist services not worth rebuilding." },
+        { "text": "A database and cache hold device tokens, phone numbers, email addresses, user settings and templates.", "keywords": ["device token", "database", "cache", "contact", "setting", "template"], "must": false, "why": "The servers need this for every notification, so it is cached and kept outside them." },
+        { "text": "A notification log records every notification and its status.", "keywords": ["notification log", "log database", "log table", "audit", "status", "history"], "must": false, "why": "It is what failed sends are retried from, and it answers whether something was sent." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "How do you make sure a notification is not lost, and is not sent twice?",
+        "points": [
+          { "text": "Each notification is persisted in the notification log and a durable queue before the request is acknowledged, so a crash cannot lose it.", "keywords": ["persist", "durable", "log", "database", "store", "save"] },
+          { "text": "A failed send is retried with backoff, and a worker acknowledges the queue message only after the provider has accepted it.", "keywords": ["retry", "retries", "retried", "backoff", "back off", "requeue", "at least once", "at-least-once"] },
+          { "text": "Retries can cause duplicates, so each event has an ID and a worker checks whether that ID has been seen before sending.", "keywords": ["dedup", "event id", "event_id", "idempot", "seen before", "been seen", "unique id"] },
+          { "text": "Exactly-once delivery cannot be guaranteed from end to end. The aim is at-least-once delivery with duplicates made rare.", "keywords": ["exactly once", "exactly-once", "cannot be guaranteed", "can't guarantee", "impossible", "rare"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A campaign sends a push notification to 10 million users at once. How does the system cope, and how do you keep a login code from waiting behind it?",
+        "points": [
+          { "text": "The queue absorbs the burst, and workers drain it as fast as the provider allows. A backlog is acceptable because delivery is soft real time.", "keywords": ["queue", "buffer", "absorb", "backlog", "drain"] },
+          { "text": "Queue depth is monitored and more workers are added when it grows.", "keywords": ["queue depth", "queue length", "monitor", "autoscal", "auto-scal", "more workers", "add workers", "scale out"] },
+          { "text": "Separate queues by channel and by priority keep transactional messages out of the line behind marketing ones.", "keywords": ["priorit", "separate queue", "own queue", "dedicated", "transactional", "per channel", "isolat"] },
+          { "text": "A rate limit for each user stops anyone receiving too many notifications.", "keywords": ["rate limit", "frequency cap", "per user", "per-user", "throttl", "too many"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The SMS provider is down for ten minutes. What happens?",
+        "points": [
+          { "text": "SMS events stay in the SMS queue, and workers retry with a growing delay, so nothing is lost.", "keywords": ["retry", "retries", "backoff", "back off", "stay in the", "queue up", "backlog", "requeue"] },
+          { "text": "Push and email are unaffected, because each channel has its own queue and workers.", "keywords": ["unaffected", "own queue", "separate queue", "per channel", "per-channel", "isolat", "other channels", "independent"] },
+          { "text": "Fail over to a second provider, and after too many retries move the message to a dead-letter queue and raise an alert.", "keywords": ["second provider", "backup provider", "fail over", "failover", "dead letter", "dead-letter", "dlq", "alert"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A notification server dies while handling requests. What happens?",
+        "points": [
+          { "text": "The load balancer's health checks take it out, and the remaining servers carry on, because the servers are stateless.", "keywords": ["load balancer", "health check", "stateless", "remaining servers", "other servers", "another server", "failover", "fail over"] },
+          { "text": "Requests that were in flight fail, and the calling service retries them with the same event ID, so nothing is sent twice.", "keywords": ["retry", "retries", "retried", "event id", "idempot", "dedup", "same id"] },
+          { "text": "Events already in a queue are unaffected, because the queue is durable.", "keywords": ["durable", "already in a queue", "already queued", "replicat", "persist"], "must": false }
+        ]
+      }
+    ]
+  }
+}

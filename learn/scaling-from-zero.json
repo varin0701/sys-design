@@ -1,0 +1,282 @@
+{
+  "id": "scaling-from-zero",
+  "track": "foundations",
+  "order": 3,
+  "title": "Scaling from one server to millions of users",
+  "summary": "Start with one machine and add one part at a time, each in answer to the thing that broke last.",
+  "minutes": 14,
+  "notesChapters": [1],
+  "usedIn": ["url-shortener", "news-feed", "chat-system", "youtube"],
+  "sections": [
+    {
+      "heading": "Start with one server",
+      "paragraphs": [
+        "Any large design can be reached by starting with the smallest system that works and fixing whatever breaks first. This lesson walks that path once. Each step has its own lesson later; the aim here is the order, and the reason for each step.",
+        "The smallest system is one server running everything: the application and its database. A user's device asks DNS, the internet's directory service, to turn a name such as api.example.com into the server's IP address. It then sends HTTP requests to that address and gets HTML or JSON back.",
+        "This serves a few hundred requests a second. Its weakness is that the application and the database compete for the same CPU and memory, and one hardware fault takes everything down. A part whose loss stops the whole system is called a single point of failure."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The starting point. One machine holds the application and all the data.",
+        "nodes": [
+          { "id": "user", "label": "Browser or phone app", "column": 0 },
+          { "id": "dns", "label": "DNS", "column": 1, "note": "Name to IP address" },
+          { "id": "server", "label": "One server", "column": 1, "note": "Application + database" }
+        ],
+        "edges": [
+          { "from": "user", "to": "dns", "label": "1. look up name" },
+          { "from": "user", "to": "server", "label": "2. HTTP request" }
+        ]
+      }
+    },
+    {
+      "heading": "Give the database its own machine",
+      "paragraphs": [
+        "The first move is to put the database on a separate server. The application tier and the data tier can now be sized and scaled independently.",
+        "Then traffic grows, and there are two ways to add capacity. Vertical scaling means a bigger machine. It needs no design change, but prices climb steeply, there is a largest machine you can buy, and it is still one machine that can die. Horizontal scaling means more machines of ordinary size. It has no ceiling and survives a failure, but something must share the requests among them.",
+        "In the figures that follow, an app server handles 1,000 requests a second and a database 2,000. Real limits vary widely; these are round numbers to reason with."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "One app server is sent 1,500 requests a second and can serve 1,000. A third of all requests fail, while the database behind it is only half used.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "app1", "type": "appServer" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "app1"],
+          ["app1", "db"]
+        ],
+        "trafficRps": 1500
+      }
+    },
+    {
+      "heading": "Add a load balancer and keep servers stateless",
+      "paragraphs": [
+        "A load balancer is a server that receives every request and passes it to one of several app servers behind it. Users only ever see the load balancer's address. It checks each server's health and stops sending traffic to one that has died, so servers can be added, removed or lost without users noticing.",
+        "This works only if any server can handle any request. A server that keeps a user's login session in its own memory breaks that: the next request may land on a different server that has never seen the user. So session data moves to a shared store, such as Redis or the database. Servers that hold nothing between requests are called stateless."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same 1,500 requests a second shared by three app servers at 50% each. Nothing fails. The database, at 75%, is now the busiest part.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"]
+        ],
+        "trafficRps": 1500
+      }
+    },
+    {
+      "heading": "Replicate the database",
+      "paragraphs": [
+        "Traffic doubles to 3,000 requests a second. Two more app servers absorb it, but all five send every query to one database built for 2,000. The bottleneck has moved to the part everything shares, and that part is still a single point of failure.",
+        "Replication keeps copies of the database on other machines. In the usual form, one primary accepts all writes and streams each change to read replicas, which serve reads only. Most applications read far more than they write, so the replicas take most of the load.",
+        "It has two costs. Replicas lag slightly behind, so a user can save a change and not see it on the next read. And if the primary dies, a replica must be promoted to replace it, and any writes it had not yet received are lost."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "At 3,000 requests a second with 100 reads per write, the primary and two replicas each serve 990 reads. The primary also takes all 30 writes. Each database is at about 50%.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "db", "type": "database", "label": "Primary" },
+          { "id": "rep1", "type": "readReplica", "label": "Read Replica 1" },
+          { "id": "rep2", "type": "readReplica", "label": "Read Replica 2" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"],
+          ["db", "rep1"], ["db", "rep2"]
+        ],
+        "trafficRps": 3000
+      }
+    },
+    {
+      "heading": "Stop repeating work with a cache and a CDN",
+      "paragraphs": [
+        "Traffic doubles again to 6,000. More replicas and more app servers would carry it, but most of what they would do is answer questions that were answered a moment ago.",
+        "A cache keeps recent answers in memory, in a service such as Redis, so a repeated read never reaches a database. If it answers 90% of reads, the databases see a tenth of them.",
+        "A content delivery network, or CDN, is a provider's set of servers in cities around the world. It holds copies of content that is the same for every user, such as images, scripts and video, and serves each user from the nearest one. Those requests never reach your servers. Both hold copies, so both can serve stale data, and you must decide how long a copy may live."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "Twice the traffic on the same five app servers. The CDN answers half of the reads and the cache answers 90% of the rest, so every database is below 10%.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "cdn", "type": "cdn" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "cache", "type": "cache" },
+          { "id": "db", "type": "database", "label": "Primary" },
+          { "id": "rep1", "type": "readReplica", "label": "Read Replica 1" },
+          { "id": "rep2", "type": "readReplica", "label": "Read Replica 2" }
+        ],
+        "edges": [
+          ["client", "cdn"],
+          ["cdn", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"],
+          ["db", "rep1"], ["db", "rep2"]
+        ],
+        "trafficRps": 6000,
+        "cacheHitRate": 0.9
+      }
+    },
+    {
+      "heading": "Put slow and bursty work on a queue",
+      "paragraphs": [
+        "Everything so far helps reads. Every write still lands on the primary, and some work is too slow to do while a user waits: resizing a photo, sending an email, updating the feeds of a thousand followers.",
+        "A message queue is a durable buffer between the servers that produce work and the workers that carry it out. The app server places a message on the queue, run by software such as Kafka, RabbitMQ or Amazon SQS, and answers the user at once. Workers take messages off at their own pace, so the two sides scale and fail independently.",
+        "The cost is that the work has not happened yet when the user gets a reply, so the product must tolerate the delay. And a queue only smooths bursts. If work arrives faster than it is done for long, the backlog grows without limit."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "A simplified design during a burst: half of 4,000 requests a second are writes, more than one database can take alongside its reads. The queue accepts every write and feeds the database at a rate it can sustain. Nothing fails, but the backlog grows by 600 writes a second until the burst ends.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "cache", "type": "cache" },
+          { "id": "queue", "type": "queue" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"], ["app6", "cache"],
+          ["app1", "queue"], ["app2", "queue"], ["app3", "queue"], ["app4", "queue"], ["app5", "queue"], ["app6", "queue"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"], ["app6", "db"],
+          ["queue", "db"]
+        ],
+        "trafficRps": 4000,
+        "readWriteRatio": 1,
+        "cacheHitRate": 0.9
+      }
+    },
+    {
+      "heading": "Shard the database when writes outgrow it",
+      "paragraphs": [
+        "When writes stay above what one primary can take, no cache, replica or queue will fix it. The remaining move is sharding: splitting the data across several databases, each holding a different part and taking its own share of the writes.",
+        "A sharding key decides where each row lives, for example a hash of the user ID. A good key spreads data and traffic evenly. A poor one leaves one shard overloaded while the rest sit idle.",
+        "Sharding is the most expensive step here. Queries that join data across shards become slow or impossible, so data is often duplicated to avoid them. Adding shards later means moving data, which a technique called consistent hashing keeps small. One very popular user can still overload a shard. Use it last."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same burst with the data split over two shards and no queue. Each shard takes half of the writes and half of the cache misses, 1,100 requests a second, and runs at 55%.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "cache", "type": "cache" },
+          { "id": "shard1", "type": "database", "label": "Shard 1" },
+          { "id": "shard2", "type": "database", "label": "Shard 2" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"], ["app6", "cache"],
+          ["app1", "shard1"], ["app2", "shard1"], ["app3", "shard1"], ["app4", "shard1"], ["app5", "shard1"], ["app6", "shard1"],
+          ["app1", "shard2"], ["app2", "shard2"], ["app3", "shard2"], ["app4", "shard2"], ["app5", "shard2"], ["app6", "shard2"]
+        ],
+        "trafficRps": 4000,
+        "readWriteRatio": 1,
+        "cacheHitRate": 0.9
+      }
+    },
+    {
+      "heading": "Run in more than one data centre",
+      "paragraphs": [
+        "A whole data centre can fail: a power cut, a severed cable, a bad deployment. Users far from it also wait longer, since a round trip between continents takes about 150 ms.",
+        "The answer is to run the full stack in two or more regions. GeoDNS, a DNS service that answers according to where the user is, sends each user to the nearest one. If a region fails, DNS directs everyone to the others, which need spare capacity to take them.",
+        "The hard part is data. Each region needs a copy, kept up to date as changes happen elsewhere, and two regions can accept conflicting writes to the same record. Deployment must also be automated so the regions stay identical."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Two regions, each able to serve everyone. GeoDNS gives users the address of the nearer one, and the regions copy data changes to each other.",
+        "nodes": [
+          { "id": "usersEu", "label": "Users in Europe", "column": 0 },
+          { "id": "geodns", "label": "GeoDNS", "column": 0, "note": "Answers by user location" },
+          { "id": "usersUs", "label": "Users in America", "column": 0 },
+          { "id": "dcEu", "label": "Europe data centre", "column": 1, "note": "Full stack + data copy" },
+          { "id": "dcUs", "label": "US data centre", "column": 1, "note": "Full stack + data copy" }
+        ],
+        "edges": [
+          { "from": "usersEu", "to": "geodns", "label": "look up" },
+          { "from": "usersUs", "to": "geodns", "label": "look up" },
+          { "from": "usersEu", "to": "dcEu", "label": "requests" },
+          { "from": "usersUs", "to": "dcUs", "label": "requests" },
+          { "from": "dcEu", "to": "dcUs", "label": "replicate" }
+        ]
+      }
+    },
+    {
+      "heading": "The order to remember",
+      "paragraphs": [
+        "Three ideas run through every step. Keep app servers stateless so they can be multiplied. Give every tier a spare so no single machine can stop the system. Expect each fix to move the bottleneck to the next shared part.",
+        "Add a step only when a number shows the current design has run out. Each one brings more parts that can fail, so past a handful of servers you also need logs, metrics and automated deployment to see what is happening."
+      ],
+      "table": {
+        "columns": ["What breaks", "What you add", "What it costs"],
+        "rows": [
+          ["App and database share one machine", "A separate database server", "A network hop between them"],
+          ["One app server is full, or dies", "Load balancer, stateless servers", "Sessions move to a shared store"],
+          ["Reads overload the database", "Read replicas", "Replication lag, failover"],
+          ["The same reads repeat", "Cache", "Stale data, invalidation"],
+          ["Static files travel far", "CDN", "Fees, stale copies"],
+          ["Slow or bursty work", "Message queue", "Delayed results, a backlog to watch"],
+          ["Writes overload the primary", "Sharding", "No cross-shard joins, resharding"],
+          ["A region fails, or users are far away", "More data centres", "Conflicting writes between regions"]
+        ]
+      }
+    }
+  ],
+  "interview": {
+    "say": "I'll start with the simplest design that meets the requirements: a load balancer, a few stateless app servers and one database. Then I'll use the estimates to find what saturates first, and add replicas, a cache or sharding only where the numbers call for them.",
+    "mid": "You can draw the standard architecture and say what each part is for: load balancer, stateless app servers, a primary with replicas, cache, CDN and queue.",
+    "senior": "You introduce each part in answer to a specific limit, with a number, and name what it costs. You find the single points of failure and remove them, you separate scaling reads from scaling writes, and you treat sharding and multiple regions as late steps with real consequences for data consistency.",
+    "mistakes": [
+      "Drawing every component at once without saying which problem each one solves.",
+      "Adding replicas or a cache to fix a write bottleneck. Both only help reads.",
+      "Leaving session state on the app servers, which quietly breaks load balancing.",
+      "Reaching for sharding or multiple regions before the estimates show that one database is not enough."
+    ]
+  },
+  "recap": [
+    "Scale out with stateless app servers behind a load balancer; scale up only as a stopgap.",
+    "Each fix moves the bottleneck, usually to whatever everything shares, which is the database.",
+    "Replicas, caches and CDNs scale reads; only sharding adds write capacity, and a queue only buys time.",
+    "Every tier needs a spare, or it is a single point of failure.",
+    "Add a component when a number demands it, and say what it costs."
+  ]
+}

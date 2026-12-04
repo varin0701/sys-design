@@ -1,0 +1,134 @@
+{
+  "id": "nearby-friends",
+  "title": "Design Nearby Friends",
+  "summary": "A feature of a mobile app that shows which of your friends are close to you right now, kept up to date as everyone moves.",
+  "notesChapter": 17,
+  "scale": {
+    "readWriteRatio": 40,
+    "designTrafficRps": 334000,
+    "given": [
+      "100 million people use the feature each day, and about 10% of them are online at any moment.",
+      "Each online user reports a location every 30 seconds.",
+      "A user has 400 friends on average, and about 10% of them are online at once.",
+      "Nearby means within 5 miles.",
+      "A friend who has sent nothing for 10 minutes is no longer shown."
+    ],
+    "notes": [
+      "10% of 100 million = 10 million online users ÷ 30 seconds ≈ 334,000 location updates/s.",
+      "400 friends × 10% online = 40 friends to forward each update to; 334,000 × 40 ≈ 13.3 million pushes/s (often rounded to 14 million).",
+      "13.3 million ÷ 100,000 pushes per Redis pub/sub server ≈ 133 servers, about 140 with rounding."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a nearby friends feature: users who opt in see which of their friends are close by.",
+    "difficulty": "Advanced",
+    "topics": ["WebSockets", "Pub/sub", "Location cache", "Consistent hashing"],
+    "clarify": [
+      { "ask": "How close counts as nearby?", "answer": "Within 5 miles, measured in a straight line. The distance should be configurable." },
+      { "ask": "How many users?", "answer": "The app has 1 billion users and 10% of them use this feature, so 100 million a day. About 10% of those are online at any moment." },
+      { "ask": "How often does a phone report its location?", "answer": "Every 30 seconds. People move slowly, so more often is not needed." },
+      { "ask": "How many friends does a user have?", "answer": "400 on average, and assume all of them use the feature. About 10% of them are online at once." },
+      { "ask": "Do we keep location history?", "answer": "Yes. It is useful later, for example for machine learning." },
+      { "ask": "When does an inactive friend disappear from the list?", "answer": "After 10 minutes without an update." },
+      { "ask": "Do we need to handle privacy laws such as GDPR?", "answer": "Not in this session." }
+    ],
+    "functional": [
+      { "text": "A user sees the friends who are nearby, each with a distance and the time of their last update.", "keywords": ["nearby", "near", "distance", "within", "radius", "5 mile", "5-mile"] },
+      { "text": "The list refreshes every few seconds as people move.", "keywords": ["refresh", "real-time", "real time", "realtime", "every few seconds", "live", "up to date"] },
+      { "text": "The app reports the user's own location every 30 seconds.", "keywords": ["report", "share", "send", "30 s", "30s", "periodic"] },
+      { "text": "A friend who stops sending updates disappears after 10 minutes.", "keywords": ["inactive", "disappear", "10 min", "ten min", "offline", "expire", "ttl"], "must": false },
+      { "text": "Location history is stored for later analysis.", "keywords": ["history", "histor", "analy", "machine learning"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Low latency: a friend's new location arrives without much delay.", "keywords": ["latency", "delay", "fast", "quick", "real-time", "real time"] },
+      { "text": "Reliable overall, though losing an occasional location update is acceptable.", "keywords": ["reliab", "availab", "occasional", "drop", "lose a", "best effort", "best-effort"] },
+      { "text": "Eventual consistency is enough: copies of the location data may lag by a few seconds.", "keywords": ["eventual", "consisten", "few seconds", "stale", "lag"] },
+      { "text": "Scales to 10 million users connected at once and hundreds of thousands of updates a second.", "keywords": ["scal", "10 million", "10m", "concurren", "updates a second", "updates per second"], "must": false },
+      { "text": "Light on battery and mobile data.", "keywords": ["battery", "power", "mobile data"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "100 million daily users, 10% of them online at once, each reporting a location every 30 seconds. About how many location updates per second?",
+        "unit": "updates/s",
+        "min": 290000,
+        "max": 380000,
+        "hint": "10% of 100 million is 10 million online users. Divide by 30.",
+        "working": "100,000,000 × 10% = 10 million online. 10,000,000 ÷ 30 ≈ 334,000 location updates per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "A user has 400 friends and 10% of them are online, so each update is forwarded to 40 people. At 334,000 updates a second, about how many pushes per second?",
+        "unit": "million pushes/s",
+        "min": 11.5,
+        "max": 15.5,
+        "hint": "Multiply 334,000 by 40. The answer is in the millions.",
+        "working": "400 × 10% = 40 online friends. 334,000 × 40 ≈ 13.3 million pushes per second, often rounded up to 14 million."
+      },
+      {
+        "kind": "number",
+        "prompt": "One Redis pub/sub server can push about 100,000 messages a second. About how many servers for 13.3 million pushes a second?",
+        "unit": "servers",
+        "min": 115,
+        "max": 155,
+        "hint": "Divide 13.3 million by 100,000.",
+        "working": "13,300,000 ÷ 100,000 ≈ 133 servers, or 140 if you rounded the load up to 14 million. The limit is CPU, not memory."
+      }
+    ],
+    "api": [
+      { "text": "A WebSocket connection for each client: the client sends its location on it, and the server pushes friends' locations back on it.", "keywords": ["websocket", "web socket", "ws", "persistent connection", "bidirectional", "bi-directional"] },
+      { "text": "A location update carries latitude, longitude and a timestamp, in both directions.", "keywords": ["latitude", "longitude", "timestamp", "coordinates", "lat,", "lat/"] },
+      { "text": "On connecting, the client sends its location and gets back its nearby friends and where they are (initialisation).", "keywords": ["initiali", "on connect", "first connect", "handshake", "seed"], "must": false },
+      { "text": "Plain HTTP for the rest: adding and removing friends, and profiles.", "keywords": ["http", "rest", "profile", "add friend", "remove friend"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "WebSocket servers: stateful servers that hold each client's connection, take in its location updates and push friends' updates to it.", "keywords": ["websocket", "web socket", "ws server", "stateful", "connection server"], "why": "Updates must reach clients within seconds, which needs a connection that stays open in both directions." },
+        { "text": "A Redis location cache holds the latest position of each active user, with a TTL.", "keywords": ["location cache", "redis", "cache", "ttl", "expire"], "why": "Only the current location matters for the feature, and the TTL removes users who have gone quiet without any clean-up job." },
+        { "text": "Redis pub/sub as a message bus with one channel per user: a user's updates are published to their channel, and the WebSocket servers of their online friends subscribe to it.", "keywords": ["pub/sub", "pubsub", "pub-sub", "publish", "channel", "message bus", "subscribe"], "why": "Each update reaches only the servers holding that user's friends, and no server has to know where anyone else is connected." },
+        { "text": "A location history database built for heavy writes, such as Cassandra.", "keywords": ["cassandra", "history", "write-heavy", "write heavy", "time series", "nosql"], "must": false, "why": "History is append-only at 334,000 writes a second, and nothing on the live path reads it." },
+        { "text": "A user database for profiles and friend lists, behind ordinary API servers.", "keywords": ["user database", "user db", "friend list", "friendship", "social graph", "api server"], "must": false, "why": "A WebSocket server needs a user's friend list to know which channels to subscribe to." },
+        { "text": "A load balancer in front of both the API servers and the WebSocket servers.", "keywords": ["load balancer", "load-balancer", "lb"], "must": false, "why": "It spreads connections, and lets a WebSocket server be drained before it is removed." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "A user's phone sends a new location. What happens until a friend sees it?",
+        "points": [
+          { "text": "The WebSocket server saves the location to the history database and updates the location cache, which renews the TTL.", "keywords": ["cache", "ttl", "history", "save", "store"] },
+          { "text": "It publishes the update to that user's pub/sub channel.", "keywords": ["publish", "channel", "pub/sub", "pubsub", "pub-sub"] },
+          { "text": "Each subscribed WebSocket server works out the distance between the two friends and forwards the update only if it is within 5 miles.", "keywords": ["distance", "within", "radius", "5 mile", "5-mile", "filter", "forward"] },
+          { "text": "On average that is 40 forwards per update: 400 friends, 10% online.", "keywords": ["40", "fan-out", "fan out", "fanout"], "must": false }
+        ]
+      },
+      {
+        "prompt": "About 14 million pushes a second pass through pub/sub. How do you scale it, and what makes resizing it risky?",
+        "points": [
+          { "text": "The limit is CPU, not memory, so it takes a cluster of about 140 Redis servers, each owning a share of the channels.", "keywords": ["cpu", "cluster", "140", "shard", "distribut", "many servers", "multiple redis"] },
+          { "text": "Channels are placed on servers by consistent hashing; the hash ring is kept in service discovery (ZooKeeper or etcd) and cached on every WebSocket server.", "keywords": ["consistent hash", "hash ring", "zookeeper", "etcd", "service discovery"] },
+          { "text": "The cluster is stateful: when it is resized, channels move and WebSocket servers must resubscribe, so some updates are missed. Resize at the quietest time of day.", "keywords": ["stateful", "resubscri", "re-subscri", "missed", "channels move", "quiet", "off-peak", "low traffic"] },
+          { "text": "An idle channel costs almost nothing, so one is created ahead of time for every user of the feature.", "keywords": ["ahead of time", "pre-allocat", "preallocat", "idle channel", "costs almost nothing"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A Redis pub/sub server dies. What happens?",
+        "points": [
+          { "text": "Monitoring notices, a standby takes its place, and the hash ring in service discovery is updated.", "keywords": ["standby", "replace", "takes its place", "hash ring", "service discovery", "zookeeper", "etcd", "failover"] },
+          { "text": "WebSocket servers are told of the change and resubscribe to the affected channels on the new server.", "keywords": ["resubscri", "re-subscri", "subscribe again", "notified", "told of"] },
+          { "text": "Updates published during the gap are lost, which is acceptable: the next one arrives within 30 seconds.", "keywords": ["lost", "missed", "acceptable", "tolerat", "next update", "next one", "30 s"] }
+        ]
+      },
+      {
+        "prompt": "One WebSocket server has to be removed for a deploy, and another crashes. What happens to their users in each case?",
+        "points": [
+          { "text": "For the deploy, mark the server as draining at the load balancer: it gets no new connections and is removed once the existing ones have closed.", "keywords": ["drain", "graceful", "no new connections", "stop sending"] },
+          { "text": "After the crash, clients reconnect to another server, which runs initialisation again: load the friend list, subscribe to the friends' channels, read their locations from the cache.", "keywords": ["reconnect", "re-connect", "another server", "initiali", "resubscri", "re-subscri"] },
+          { "text": "Nothing lasting is lost, because the latest locations are in the cache and the history database, not on the WebSocket server.", "keywords": ["nothing lasting", "nothing is lost", "no data", "in the cache", "cache"], "must": false }
+        ]
+      }
+    ]
+  }
+}

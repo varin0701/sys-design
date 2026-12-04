@@ -1,0 +1,131 @@
+{
+  "id": "chat-system",
+  "title": "Design a Chat System",
+  "summary": "A messaging app like WhatsApp or Messenger: one-to-one and small group chats, delivered in real time across a user's devices.",
+  "notesChapter": 12,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 23000,
+    "given": [
+      "50 million daily active users.",
+      "Each sends about 40 messages a day.",
+      "A message is about 100 bytes of text.",
+      "About 10% of daily users are connected at any moment.",
+      "History is kept for ever."
+    ],
+    "notes": [
+      "50 million × 40 = 2 billion messages a day ÷ 86,400 ≈ 23,000 messages/s.",
+      "2 billion × 100 bytes = 200 GB of new messages a day.",
+      "10% of 50 million = 5 million open connections; at 100,000 per server that is about 50 chat servers."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a chat system like WhatsApp or Messenger.",
+    "difficulty": "Core",
+    "topics": ["WebSockets", "Message ordering", "Presence"],
+    "clarify": [
+      { "ask": "One-to-one chat, group chat, or both?", "answer": "Both. Groups are small: up to 100 people." },
+      { "ask": "Mobile, web, or both?", "answer": "Both, and a user can be signed in on several devices at once." },
+      { "ask": "How many users?", "answer": "50 million daily active users. About 10% are connected at any moment." },
+      { "ask": "How many messages?", "answer": "Each active user sends about 40 a day." },
+      { "ask": "Do we show who is online?", "answer": "Yes, an online indicator." },
+      { "ask": "Attachments? How big is a message?", "answer": "Text only for now. Assume about 100 bytes on average." },
+      { "ask": "How long is history kept?", "answer": "For ever." },
+      { "ask": "Is end-to-end encryption required?", "answer": "Not for this session." }
+    ],
+    "functional": [
+      { "text": "One-to-one messaging.", "keywords": ["one-to-one", "one to one", "1:1", "1-1", "direct", "private", "send message", "send a message", "send and receive"] },
+      { "text": "Small group chats.", "keywords": ["group"] },
+      { "text": "Message history is stored, and messages reach users who were offline.", "keywords": ["history", "persist", "store", "offline"] },
+      { "text": "An online indicator.", "keywords": ["presence", "online", "status"], "must": false },
+      { "text": "A user's devices stay in sync.", "keywords": ["device", "sync"], "must": false },
+      { "text": "Push notifications when the user is offline.", "keywords": ["notif", "push"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Real-time delivery with low latency.", "keywords": ["latency", "real-time", "real time", "realtime", "fast", "instant"] },
+      { "text": "Messages are never lost and arrive in order.", "keywords": ["order", "lost", "lose", "reliab", "durab", "deliver"] },
+      { "text": "Highly available.", "keywords": ["availab", "uptime", "fault"] },
+      { "text": "Scales to millions of open connections.", "keywords": ["scal", "connection", "50 million", "50m", "concurren"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "50 million users each send 40 messages a day. About how many messages per second?",
+        "unit": "messages/s",
+        "min": 20000,
+        "max": 26000,
+        "hint": "2 billion messages a day, divided by 86,400 seconds.",
+        "working": "50,000,000 × 40 = 2 billion a day. 2,000,000,000 ÷ 86,400 ≈ 23,000 messages per second."
+      },
+      {
+        "kind": "number",
+        "prompt": "A message is about 100 bytes. About how much new message data per day, in gigabytes?",
+        "unit": "GB",
+        "min": 150,
+        "max": 250,
+        "hint": "2 billion messages × 100 bytes. One gigabyte is a billion bytes.",
+        "working": "2 billion × 100 bytes = 200 billion bytes = 200 GB a day, about 73 TB a year."
+      },
+      {
+        "kind": "number",
+        "prompt": "10% of daily users are connected at once, and one chat server holds about 100,000 connections. How many chat servers?",
+        "unit": "servers",
+        "min": 45,
+        "max": 60,
+        "hint": "10% of 50 million is 5 million connections. Divide by 100,000.",
+        "working": "5,000,000 ÷ 100,000 = 50 chat servers, before adding headroom."
+      }
+    ],
+    "api": [
+      { "text": "A persistent connection, normally a WebSocket, for sending and receiving messages.", "keywords": ["websocket", "web socket", "ws", "persistent connection", "long poll", "long-poll"] },
+      { "text": "Sending a message carries the sender, the recipient or channel, and the content, and gets back an ID or acknowledgement.", "keywords": ["ack", "message id", "message_id", "id", "send"] },
+      { "text": "Ordinary HTTP for everything else: login, profiles, loading history.", "keywords": ["http", "rest", "get", "post", "login", "history"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Chat servers that hold the WebSocket connections. They are stateful.", "keywords": ["chat server", "websocket", "web socket", "connection server", "gateway", "stateful"], "why": "A connection lives on one machine, so a user is pinned to a server while connected." },
+        { "text": "A way to find which chat server a user is on (service discovery or a session store).", "keywords": ["discover", "zookeeper", "route", "registry", "which server", "session store", "mapping"], "why": "To deliver a message you must reach the server holding the recipient's connection." },
+        { "text": "A key-value store for messages.", "keywords": ["key-value", "key value", "cassandra", "hbase", "nosql", "message store", "dynamo"], "why": "Enormous write volume, and nearly all reads are for recent messages by conversation." },
+        { "text": "A queue or pub/sub layer between chat servers.", "keywords": ["queue", "pub/sub", "pubsub", "pub-sub", "kafka", "broker"], "must": false, "why": "It carries a message from the sender's server to the recipient's." },
+        { "text": "Presence servers, and a push notification service for offline users.", "keywords": ["presence", "notif", "push"], "must": false, "why": "Online status and offline delivery are separate concerns from message transport." },
+        { "text": "Stateless API servers behind a load balancer for login and profiles.", "keywords": ["load balancer", "stateless", "api server"], "must": false, "why": "Everything that isn't real time scales the ordinary way." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "How do you make sure the messages in a conversation appear in the same order on every device?",
+        "points": [
+          { "text": "Each message gets an ID that sorts by time within its conversation: a per-conversation sequence or a time-based ID.", "keywords": ["sequence", "id", "snowflake", "sortable", "monoton", "increment"] },
+          { "text": "Each device remembers the last message ID it has and fetches anything newer.", "keywords": ["last", "cursor", "sync", "fetch", "latest", "seen"] },
+          { "text": "Client clocks are not trusted for ordering.", "keywords": ["clock", "timestamp", "skew"], "must": false }
+        ]
+      },
+      {
+        "prompt": "User A sends a message to user B, who is connected to a different chat server. Walk through the delivery.",
+        "points": [
+          { "text": "A's chat server gets an ID for the message and stores it.", "keywords": ["store", "persist", "id", "save", "write"] },
+          { "text": "The message is routed to B's server, through a queue or by looking up where B is connected.", "keywords": ["queue", "pub", "route", "lookup", "look up", "forward", "kafka", "which server"] },
+          { "text": "If B is offline, a push notification is sent and B fetches the message on reconnecting.", "keywords": ["offline", "push", "notif", "reconnect"] }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "A chat server holding 100,000 connections dies. What happens?",
+        "points": [
+          { "text": "Clients notice the dropped connection and reconnect to another server.", "keywords": ["reconnect", "re-connect", "heartbeat", "another server", "retry"] },
+          { "text": "No messages are lost: they were stored before being acknowledged, and clients catch up from their last seen ID.", "keywords": ["store", "persist", "sync", "last", "ack", "lost", "replay"] },
+          { "text": "100,000 clients reconnecting at once is a storm, so they back off with random delays.", "keywords": ["storm", "backoff", "back off", "jitter", "thundering", "spread"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A user's connection keeps dropping on a bad network. How do you stop their online status flickering for everyone else?",
+        "points": [
+          { "text": "Heartbeats with a timeout: mark them offline only after several are missed.", "keywords": ["heartbeat", "timeout", "grace", "missed", "threshold", "delay"] },
+          { "text": "Status changes are published to the people who care, not polled.", "keywords": ["publish", "pub", "subscribe", "notify"], "must": false }
+        ]
+      }
+    ]
+  }
+}

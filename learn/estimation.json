@@ -1,0 +1,212 @@
+{
+  "id": "estimation",
+  "track": "foundations",
+  "order": 2,
+  "title": "Back-of-the-envelope estimation",
+  "summary": "Turn user counts into requests per second, storage, bandwidth and server counts with arithmetic you can do aloud.",
+  "minutes": 15,
+  "notesChapters": [2],
+  "usedIn": ["url-shortener", "news-feed", "youtube", "google-drive", "object-storage"],
+  "sections": [
+    {
+      "heading": "Why estimate at all",
+      "paragraphs": [
+        "Back-of-the-envelope estimation means working out the rough size of a system with simple arithmetic, in a few minutes, without a calculator. The answers decide the design. A service with 40 writes a second can live on one database. One with 40,000 cannot, and nothing in the feature list would have told you.",
+        "Interviewers care about the method more than the result. They want stated assumptions, labelled units, sensible rounding, and a conclusion drawn from each number. Being within a factor of two is fine. Being out by a factor of a thousand, usually from mixed-up units, is what to avoid.",
+        "Almost every estimate is the same chain. Users times actions per user gives a daily total. Dividing by the seconds in a day gives a rate. Multiplying by the size of each item gives storage or bandwidth."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The chain behind most estimates, with the numbers from this lesson's example: a photo-sharing app with 50 million daily users.",
+        "nodes": [
+          { "id": "users", "label": "Daily active users", "column": 0, "note": "50 million" },
+          { "id": "actions", "label": "Actions per day", "column": 1, "note": "100 million uploads" },
+          { "id": "rps", "label": "Requests per second", "column": 2, "note": "About 1,160" },
+          { "id": "storage", "label": "Storage", "column": 2, "note": "50 TB a day" },
+          { "id": "bandwidth", "label": "Bandwidth", "column": 3, "note": "580 MB a second" }
+        ],
+        "edges": [
+          { "from": "users", "to": "actions", "label": "× 2 each" },
+          { "from": "actions", "to": "rps", "label": "÷ 86,400 s" },
+          { "from": "actions", "to": "storage", "label": "× 500 KB" },
+          { "from": "rps", "to": "bandwidth", "label": "× 500 KB" }
+        ]
+      }
+    },
+    {
+      "heading": "Data sizes and powers of two",
+      "paragraphs": [
+        "Storage is counted in bytes, and each unit is 1,024 times the one before, which is 2 to the power of 10. For estimates, treat 1,024 as 1,000 so the units line up with thousand, million and billion.",
+        "That gives shortcuts worth memorising. A million items of 1 KB each make 1 GB. A billion items of 1 KB make 1 TB. A million items of 1 MB also make 1 TB. You also need a feel for the size of one item; the list gives common ones."
+      ],
+      "table": {
+        "columns": ["Power of two", "About", "Unit"],
+        "rows": [
+          ["2^10", "1 thousand", "1 KB (kilobyte)"],
+          ["2^20", "1 million", "1 MB (megabyte)"],
+          ["2^30", "1 billion", "1 GB (gigabyte)"],
+          ["2^40", "1 trillion", "1 TB (terabyte)"],
+          ["2^50", "1 quadrillion", "1 PB (petabyte)"]
+        ]
+      },
+      "points": [
+        "One character of plain English text: 1 byte.",
+        "A large number, an ID or a timestamp: 8 bytes.",
+        "A database row for a user or a post: a few hundred bytes to 1 KB.",
+        "A compressed photo: a few hundred KB to a few MB.",
+        "A minute of high-definition video: about 50 MB."
+      ]
+    },
+    {
+      "heading": "From daily totals to requests per second",
+      "paragraphs": [
+        "Traffic is quoted per day or per month, and designs are sized per second, so you divide by the seconds in the period. A day has 24 × 3,600 = 86,400 seconds. A 30-day month has about 2.6 million, and a year about 31.5 million.",
+        "One shortcut does most of the work: 1 million events a day is about 12 a second. So 100 million a day is about 1,200 a second, and 1 billion a day is about 12,000.",
+        "That is an average. Traffic bunches up at busy hours, and a design must survive the peak. Unless told otherwise, assume the peak is two to three times the average. Requests per second is often written QPS, for queries per second."
+      ],
+      "example": {
+        "title": "Requests per second for a photo-sharing app",
+        "lines": [
+          "Assume 50 million daily active users. Each uploads 2 photos and views 100 a day.",
+          "Uploads: 50 million × 2 = 100 million a day. 100,000,000 ÷ 86,400 ≈ 1,160 a second.",
+          "Views: 50 million × 100 = 5 billion a day. 5,000,000,000 ÷ 86,400 ≈ 58,000 a second.",
+          "Peak at twice the average: about 2,300 uploads and 116,000 views a second.",
+          "Reads outnumber writes 50 to 1, so the read path is where the design effort goes."
+        ]
+      }
+    },
+    {
+      "heading": "Storage",
+      "paragraphs": [
+        "Storage is the number of items written, times the size of each, times how long they are kept. Then multiply by the number of copies. Serious systems keep about three, so that a failed disk loses nothing.",
+        "The two results below point to different stores. 270 PB of photos belongs in object storage, a service built for large files such as Amazon S3. 180 TB of rows is more than one database server should hold, so the metadata will be split across several."
+      ],
+      "example": {
+        "title": "Storage for the photo app",
+        "lines": [
+          "Photos: 100 million a day × 500 KB = 50 TB a day.",
+          "One year: 50 TB × 365 ≈ 18,000 TB = 18 PB.",
+          "Five years: 18 PB × 5 = 90 PB. With three copies, 270 PB.",
+          "Metadata rows: 100 million a day × 1 KB = 100 GB a day.",
+          "Over five years: 100 GB × 365 × 5 ≈ 180 TB, before copies."
+        ]
+      }
+    },
+    {
+      "heading": "Bandwidth",
+      "paragraphs": [
+        "Bandwidth is the amount of data crossing the network each second: requests per second times the size of each. Network links are rated in bits, and a byte is 8 bits, so multiply by 8 at the end.",
+        "The example ends at roughly 190 Gbps going out at peak. A number like that settles a design question by itself. Application servers should not be pushing 190 Gbps of images. The photos must come from a content delivery network, or CDN: a provider's servers around the world that hold copies close to users."
+      ],
+      "example": {
+        "title": "Bandwidth for the photo app",
+        "lines": [
+          "Uploads: 1,160 a second × 500 KB = 580 MB a second.",
+          "580 MB × 8 = 4,640 megabits a second, about 4.6 Gbps coming in.",
+          "Views: suppose each one sends a 200 KB screen-sized copy.",
+          "58,000 a second × 200 KB = 11.6 GB a second, about 93 Gbps going out.",
+          "At peak, double it: roughly 190 Gbps."
+        ]
+      }
+    },
+    {
+      "heading": "Cache memory and number of servers",
+      "paragraphs": [
+        "A cache keeps popular items in memory so they need not be read from the database each time. To size one, estimate how many different items are requested in a day and assume the busiest 20% draw 80% of the traffic. Cache that 20%.",
+        "For servers, divide peak requests per second by what one server can handle, then leave headroom. Running each at about 70% leaves room for a spike or a lost machine. Here each view is one request for metadata; the image bytes come from the CDN."
+      ],
+      "example": {
+        "title": "Cache and servers for the photo app",
+        "lines": [
+          "Suppose the 5 billion daily views touch 500 million different photos.",
+          "Cache metadata for the busiest 20%: 100 million × 1 KB = 100 GB.",
+          "At 64 GB of memory per cache server, that is 2 servers, or 3 with room to spare.",
+          "Peak load: 116,000 views + 2,300 uploads ≈ 118,000 requests a second.",
+          "Say one app server handles 1,000 a second. At 70% each: 118,000 ÷ 700 ≈ 170 servers."
+        ]
+      },
+      "figure": {
+        "kind": "simulation",
+        "caption": "Headroom at small scale. Five servers were sized to carry 3,500 requests a second at 70% each. With one dead, the other four run at 88%: still serving everything, but the median response has slowed from 52 ms to 122 ms.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "cache", "type": "cache" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"]
+        ],
+        "trafficRps": 3500,
+        "cacheHitRate": 0.9,
+        "killed": ["app5"]
+      }
+    },
+    {
+      "heading": "Latency numbers worth knowing",
+      "paragraphs": [
+        "Latency is how long one operation takes. A few rough figures show which steps of a request matter. A nanosecond (ns) is a billionth of a second, a microsecond (µs) a millionth, and a millisecond (ms) a thousandth.",
+        "Memory is thousands of times faster than disk, which is why caches work. A call to another server in the same data centre costs about half a millisecond, so ten calls in a row cost 5 ms. Crossing an ocean costs more than everything else together, which is why data is kept near its users."
+      ],
+      "table": {
+        "columns": ["Operation", "Time", "Against a memory read"],
+        "rows": [
+          ["Read from memory", "100 ns", "1×"],
+          ["Random read from an SSD", "150 µs", "1,500×"],
+          ["Round trip inside a data centre", "0.5 ms", "5,000×"],
+          ["Seek on a spinning disk", "10 ms", "100,000×"],
+          ["Round trip between continents", "150 ms", "1,500,000×"]
+        ]
+      }
+    },
+    {
+      "heading": "Availability and the nines",
+      "paragraphs": [
+        "Availability is the share of time a system is working. It is quoted in nines, and each extra nine divides the permitted downtime by ten.",
+        "Parts that must all work multiply. A request that needs an app server at 99.9% and a database at 99.9% succeeds 0.999 × 0.999 = 99.8% of the time, twice the downtime of either. Spares work the other way. Two servers that are each up 99% of the time, either of which can do the job, are both down 0.01 × 0.01 = 0.01% of the time. That gives 99.99%, provided they fail independently."
+      ],
+      "table": {
+        "columns": ["Availability", "Downtime a year", "Downtime a month"],
+        "rows": [
+          ["99% (two nines)", "3.65 days", "7.3 hours"],
+          ["99.9% (three nines)", "8.8 hours", "44 minutes"],
+          ["99.99% (four nines)", "53 minutes", "4.4 minutes"],
+          ["99.999% (five nines)", "5.3 minutes", "26 seconds"]
+        ]
+      }
+    },
+    {
+      "heading": "Doing it well under pressure",
+      "paragraphs": [
+        "Write each assumption down as you make it, and label every number with its unit: \"5\" is ambiguous and \"5 MB per photo\" is not. Round to numbers that multiply easily. 86,400 becomes 100,000 when a rough answer will do, and 4,870 × 19 becomes 5,000 × 20.",
+        "End every estimate with what it means for the design, then check it against common sense. If 50 million users appear to need 3 servers, or 3 million, a unit slipped somewhere. Do not estimate everything. Pick the two or three numbers that could change the design, and stop."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Let me size this before I design it. With 50 million daily users uploading 2 photos each, that's 100 million uploads a day, about 1,200 a second, and at 500 KB each roughly 50 TB of new photos a day. So storage is the dominant problem, and I'll plan for object storage and a CDN.",
+    "mid": "You turn daily users into requests per second and storage with correct units, and you remember to consider the peak.",
+    "senior": "You estimate only the numbers that could change the design, state each assumption, and draw a conclusion from every result: read-heavy or write-heavy, one database or many, whether the hot data fits in memory. You sanity-check the answer and rework it quickly when the interviewer changes an assumption.",
+    "mistakes": [
+      "Mixing units, such as bits with bytes or millions with billions, and landing a factor of a thousand out.",
+      "Sizing for the daily average and forgetting that the peak is two or three times higher.",
+      "Calculating to four significant figures when a rounded number would lead to the same decision.",
+      "Producing numbers and then moving on without saying what they imply for the design."
+    ]
+  },
+  "recap": [
+    "A day has 86,400 seconds, so 1 million events a day is about 12 a second.",
+    "A million 1 KB items make 1 GB, and a billion make 1 TB.",
+    "Storage is items × size × retention × copies; bandwidth is requests per second × size, × 8 for bits.",
+    "Size for the peak, and run servers at about 70% so a spike or a failure does not tip them over.",
+    "Every number should end in a design decision."
+  ]
+}

@@ -22,7 +22,14 @@ export function ProblemBrief({ problem, open, onToggle, onOpenNotes }: ProblemBr
     );
   }
 
-  const { requirements, scale } = problem;
+  const { scale } = problem;
+  const notes = scale.notes ?? [];
+  // Problems written only for Practice keep their requirements in the practice block.
+  const requirements = problem.requirements ?? {
+    functional: (problem.practice?.functional ?? []).map((point) => point.text),
+    nonFunctional: (problem.practice?.nonFunctional ?? []).map((point) => point.text),
+    outOfScope: [],
+  };
   return (
     <section className="brief" aria-label="Problem statement">
       <div className="brief__head">
@@ -60,15 +67,15 @@ export function ProblemBrief({ problem, open, onToggle, onOpenNotes }: ProblemBr
         <div>
           <h3>You are told</h3>
           <ul>
-            {(scale.given ?? scale.notes).map((item) => (
+            {(scale.given ?? notes).map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
-          {scale.given && (
+          {scale.given && notes.length > 0 && (
             <details className="brief__worked">
               <summary>Show the worked estimates</summary>
               <ul>
-                {scale.notes.map((item) => (
+                {notes.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>

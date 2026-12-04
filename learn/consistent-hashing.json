@@ -1,0 +1,178 @@
+{
+  "id": "consistent-hashing",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 10,
+  "title": "Consistent hashing",
+  "summary": "A way to assign keys to servers so that adding or removing a server moves only a small share of the keys.",
+  "minutes": 14,
+  "notesChapters": [5],
+  "usedIn": ["consistent-hashing", "key-value-store", "nearby-friends", "object-storage"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "A sharded database and a cluster of cache servers both need a rule that turns a key into a server. Every client must be able to work the rule out alone, with no lookup, and the rule must spread keys evenly.",
+        "The first rule most people reach for is hash and remainder. A hash function turns any key into a large, evenly scattered number. Divide that number by the number of servers, N, and the remainder names the server. It is written hash(key) % N. With 4 servers, a key whose hash is 58 goes to server 58 % 4, which is server 2.",
+        "This works well for as long as N never changes."
+      ]
+    },
+    {
+      "heading": "The rehashing problem",
+      "paragraphs": [
+        "N does change. Servers crash, and clusters grow. When N changes, the remainder changes for most keys, including keys that had nothing to do with the server that came or went. The table follows five keys as a cluster grows from 4 servers to 5.",
+        "Four of the five keys land on a different server. The ratio holds in general: going from 4 servers to 5 moves 80% of all keys, and losing one of 4 moves 75%.",
+        "Take a cache cluster holding 100 million entries. Add a fifth server, and 80 million lookups go to a server that does not have the entry. They all miss together and fall through to the database, which is the cold cache failure from the caching lesson. In a database, 80 million rows would have to be copied between machines.",
+        "The ideal is that only the keys the new server should hold are moved: one fifth, or 20 million. Consistent hashing gets close to that."
+      ],
+      "table": {
+        "columns": ["Hash of key", "Server out of 4", "Server out of 5", "Moves"],
+        "rows": [
+          ["10", "2", "0", "Yes"],
+          ["23", "3", "3", "No"],
+          ["37", "1", "2", "Yes"],
+          ["44", "0", "4", "Yes"],
+          ["58", "2", "3", "Yes"]
+        ]
+      }
+    },
+    {
+      "heading": "The ring",
+      "paragraphs": [
+        "Take the whole range of numbers the hash function can produce and bend it into a circle, so that the largest value is followed by zero. Real systems use a range such as 0 to about 4 billion. This lesson uses 0 to 99 to keep the numbers readable.",
+        "Servers go on the ring as well. Hash each server's name or address with the same function, and the result is its position. Say server A lands at 10, B at 35, C at 60 and D at 85.",
+        "Neither position depends on how many servers there are. A key's position is fixed by its hash, and a server's position is fixed by its name. That is why a change in the number of servers disturbs so little."
+      ]
+    },
+    {
+      "heading": "How a key finds its server",
+      "paragraphs": [
+        "Hash the key to get its position, then move clockwise until you meet a server. That server owns the key. A key at 42 moves on to C at 60. A key at exactly 60 belongs to C. A key at 90 passes 99, wraps round to 0 and stops at A at 10.",
+        "So each server owns the arc of the ring that runs from the previous server up to itself. In code nothing walks anywhere. The server positions are kept in a sorted list, and a binary search finds the first one at or after the key's position, wrapping to the first entry when there is none."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A ring of positions 0 to 99 with four servers, drawn clockwise. Each server owns the positions from the previous server up to its own, so a key at 42 belongs to C.",
+        "nodes": [
+          { "id": "d", "label": "Server D at 85", "column": 0, "note": "Owns 61 to 85" },
+          { "id": "a", "label": "Server A at 10", "column": 1, "note": "Owns 86 to 99, 0 to 10" },
+          { "id": "c", "label": "Server C at 60", "column": 1, "note": "Owns 36 to 60" },
+          { "id": "b", "label": "Server B at 35", "column": 2, "note": "Owns 11 to 35" }
+        ],
+        "edges": [
+          { "from": "a", "to": "b", "label": "clockwise" },
+          { "from": "b", "to": "c" },
+          { "from": "c", "to": "d" },
+          { "from": "d", "to": "a", "label": "past 99 to 0" }
+        ]
+      }
+    },
+    {
+      "heading": "What moves when a server joins or leaves",
+      "paragraphs": [
+        "Add server E, and suppose its name hashes to 72. It lands between C and D. Keys from 61 to 72 used to carry on to D, and now they stop at E. Those keys move from D to E, and no other key on the ring changes server. That is 12 positions out of 100, so about 12% of the keys.",
+        "Removal is the mirror image. If C fails, the keys it owned, 36 to 60, carry on clockwise to the next server. Keys on A, B and D stay where they are.",
+        "On average a change moves K ÷ N keys, where K is the number of keys and N the number of servers after a join, or before a removal. With 100 million keys, a fifth server takes about 20 million. Hash and remainder moved 80 million.",
+        "In a cache, the moved keys are misses that refill. In a database, the rows have to be copied to their new owner before it can answer for them."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Server E joins at 72. Only keys 61 to 72 move, from D to E. Servers A, B and C keep exactly what they had.",
+        "nodes": [
+          { "id": "d", "label": "Server D at 85", "column": 0, "note": "Now owns 73 to 85" },
+          { "id": "e", "label": "Server E at 72", "column": 0, "note": "New: owns 61 to 72" },
+          { "id": "a", "label": "Server A at 10", "column": 1, "note": "Owns 86 to 99, 0 to 10" },
+          { "id": "c", "label": "Server C at 60", "column": 1, "note": "Owns 36 to 60" },
+          { "id": "b", "label": "Server B at 35", "column": 2, "note": "Owns 11 to 35" }
+        ],
+        "edges": [
+          { "from": "a", "to": "b", "label": "clockwise" },
+          { "from": "b", "to": "c" },
+          { "from": "c", "to": "e" },
+          { "from": "e", "to": "d" },
+          { "from": "d", "to": "a", "label": "past 99 to 0" }
+        ]
+      }
+    },
+    {
+      "heading": "Two problems with the plain ring",
+      "paragraphs": [
+        "The example placed four servers a tidy 25 apart. Hashing does not do that. Positions are effectively random, and with only a few servers the arcs come out very unequal. The table shows four servers that landed at 10, 15, 60 and 70. Server C holds nine times as many keys as B.",
+        "The second problem appears when a server fails. If C dies, its whole 45% goes to a single neighbour, D, which jumps from 10% of the keys to 55%. D may then fail under the load and pass an even larger share to the next server."
+      ],
+      "table": {
+        "columns": ["Server", "Position", "Owns", "Share of keys"],
+        "rows": [
+          ["A", "10", "71 to 99 and 0 to 10", "40%"],
+          ["B", "15", "11 to 15", "5%"],
+          ["C", "60", "16 to 60", "45%"],
+          ["D", "70", "61 to 70", "10%"]
+        ]
+      }
+    },
+    {
+      "heading": "Virtual nodes",
+      "paragraphs": [
+        "The fix is to put each server on the ring many times. Hash the names A#1, A#2, A#3 and so on, and place a point for each. These points are called virtual nodes, and each one stands for its real server. Lookup is unchanged: move clockwise to the next point, then see which server it stands for.",
+        "A server now owns many small arcs scattered around the ring, and many small random arcs add up to a far more even total than one large arc. With 100 to 200 virtual nodes per server, each server's share typically comes within 5 to 10% of even. When a server leaves, its arcs pass to many different neighbours, so its load is shared out. A larger machine can be given more virtual nodes, and so a larger share.",
+        "The cost is a bigger table. Ten servers with 200 virtual nodes each is 2,000 ring entries to store, search and keep identical on every client. That is small, and nearly every real deployment pays it."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Three servers with two virtual nodes each. If server B leaves, the keys at B#1 pass on to C#1 and the keys at B#2 pass on to A#2, so B's load is split between both survivors.",
+        "nodes": [
+          { "id": "c2", "label": "C#2 at 90", "column": 0, "note": "Server C" },
+          { "id": "a1", "label": "A#1 at 8", "column": 1, "note": "Server A" },
+          { "id": "a2", "label": "A#2 at 71", "column": 1, "note": "Server A" },
+          { "id": "b1", "label": "B#1 at 21", "column": 2, "note": "Server B" },
+          { "id": "b2", "label": "B#2 at 55", "column": 2, "note": "Server B" },
+          { "id": "c1", "label": "C#1 at 40", "column": 3, "note": "Server C" }
+        ],
+        "edges": [
+          { "from": "a1", "to": "b1", "label": "clockwise" },
+          { "from": "b1", "to": "c1" },
+          { "from": "c1", "to": "b2" },
+          { "from": "b2", "to": "a2" },
+          { "from": "a2", "to": "c2" },
+          { "from": "c2", "to": "a1" }
+        ]
+      }
+    },
+    {
+      "heading": "Where it is used",
+      "paragraphs": [
+        "Consistent hashing appears wherever keys must be spread over a set of machines that changes."
+      ],
+      "points": [
+        "Distributed databases. Cassandra and Amazon's Dynamo place rows on a ring with virtual nodes. Each key is also copied to the next two or three different servers clockwise, so the same ring provides replication.",
+        "Cache clusters. Memcached client libraries use it so that adding a cache server empties a fraction of the cache and not most of it.",
+        "CDNs and load balancers. Akamai's CDN and Google's Maglev load balancer use it, or a variant of it, so the same content or connection keeps reaching the same server while the pool changes."
+      ]
+    },
+    {
+      "heading": "What it does not do",
+      "paragraphs": [
+        "It does not fix a hot key. One very popular key still lives on one server, however even the ring is. That needs the remedies in the sharding lesson.",
+        "It is not the only answer either. Redis Cluster divides keys into a fixed 16,384 slots and assigns slots to servers, so growing the cluster means moving some slots. The idea underneath is the same: place keys in a space that does not depend on the number of servers, then map pieces of that space to servers. And if the number of servers is never going to change, hash and remainder is enough."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "I'll spread keys over the servers with consistent hashing, not hash modulo N, because modulo remaps almost every key when a server is added or lost. On a ring, a change moves only about one key in N. I'll give each server 100 to 200 virtual nodes so the load is even and a failed server's keys are shared between all the others.",
+    "mid": "You explain why hash modulo N breaks when the number of servers changes, describe the ring and the clockwise lookup, and say that only a fraction of the keys move.",
+    "senior": "You give the numbers: about K ÷ N keys move, against nearly all of them with modulo. You bring up virtual nodes without being asked, for even load, for spreading a failed server's keys and for weighting larger machines. You connect the ring to replication on the next servers clockwise, and you note that a hot key is still a hot key.",
+    "mistakes": [
+      "Proposing hash modulo N for a cluster that will grow, without noticing that most keys move on every change.",
+      "Describing the ring without virtual nodes, which leaves uneven arcs and sends a failed server's whole load to one neighbour.",
+      "Saying no keys move when a server is added. About one key in N moves, which is the minimum possible.",
+      "Claiming consistent hashing solves hot keys, when one popular key still lands on one server."
+    ]
+  },
+  "recap": [
+    "With hash modulo N, changing N moves almost every key: 80% when going from 4 servers to 5.",
+    "On a ring, a key belongs to the first server clockwise from its position.",
+    "Adding or removing a server moves only that server's share, about one key in N.",
+    "Virtual nodes even out the shares and spread a failed server's load over all the others.",
+    "It is used by Dynamo, Cassandra, cache clusters, CDNs and load balancers, and it does nothing for a single hot key."
+  ]
+}

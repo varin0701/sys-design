@@ -1,0 +1,178 @@
+{
+  "id": "choosing-a-database",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 7,
+  "title": "Choosing a database: SQL or NoSQL",
+  "summary": "List the reads and writes the system performs, and let that access pattern pick the store.",
+  "minutes": 15,
+  "notesChapters": [1, 6, 12],
+  "usedIn": ["url-shortener", "chat-system", "key-value-store", "payment-system", "hotel-reservation"],
+  "sections": [
+    {
+      "heading": "Why the choice matters",
+      "paragraphs": [
+        "The database is the part of a design that is hardest to change later. It decides which questions about your data are cheap to answer, what happens when two users change the same thing at once, and how the system grows past one machine.",
+        "There are two broad camps. Relational databases, also called SQL databases after their query language, store data in tables and have been the default for decades. NoSQL is a loose name for everything else: stores that drop some relational features in exchange for scale, speed or flexibility.",
+        "Neither is better. The right choice follows from the access pattern: the particular reads and writes the system performs, how many of each, and what they must guarantee. Work that out first and the database nearly chooses itself."
+      ]
+    },
+    {
+      "heading": "Relational databases and ACID",
+      "paragraphs": [
+        "A relational database, such as PostgreSQL or MySQL, keeps data in tables of rows with a fixed set of columns, called a schema. Each fact is stored once, and tables refer to each other by ID. A query can combine tables with a join, for example every order with its customer's name, and can filter and sort by any column.",
+        "Its other strength is the transaction: a group of changes treated as one. Transactions give four guarantees, known as ACID."
+      ],
+      "points": [
+        "Atomicity: all of the changes happen or none do. Money never leaves one account without arriving in the other.",
+        "Consistency: rules you declare, such as a balance never going below zero, hold after every transaction.",
+        "Isolation: transactions running at the same moment do not see each other's half-finished work.",
+        "Durability: once the database confirms a change, it survives a crash."
+      ]
+    },
+    {
+      "heading": "Where a relational database runs out",
+      "paragraphs": [
+        "The price of those guarantees is paid in scaling. A relational database works best on one machine. Read replicas, which are copies that serve reads only, add read capacity, but every write must go to the one primary.",
+        "Past the primary's write limit you must shard: split the data across several databases yourself. Joins and transactions that span shards then stop being easy. One well-provisioned server can take thousands of writes a second and hold terabytes, so many systems never reach this point. The estimates tell you whether yours will."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "A write-heavy load of 2,200 writes and 550 reads a second on a primary that can serve 2,000. The two replicas are almost idle at 9%, and the primary is overloaded, because every write must go to it.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "db", "type": "database", "label": "Primary" },
+          { "id": "rep1", "type": "readReplica", "label": "Read Replica 1" },
+          { "id": "rep2", "type": "readReplica", "label": "Read Replica 2" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"],
+          ["db", "rep1"], ["db", "rep2"]
+        ],
+        "trafficRps": 2750,
+        "readWriteRatio": 0.25
+      }
+    },
+    {
+      "heading": "Indexes: what makes a query fast",
+      "paragraphs": [
+        "Whatever the database, a query is fast only if the data is arranged to answer it. Without help, finding one row means reading every row, which is called a full scan.",
+        "An index is a separate sorted structure that maps the values of a column to the rows holding them, like the index of a book. Most are B-trees: wide, shallow trees in which each step narrows the search several hundred times.",
+        "Indexes are not free. Each takes space and must be updated on every write, so a table with ten indexes is slow to write. Index the columns your main queries filter and sort by, and no others. In a key-value store only the key is indexed, which is why you can look things up by key and nothing else."
+      ],
+      "example": {
+        "title": "Finding one link among 6 billion",
+        "lines": [
+          "Full scan at 1 million rows a second: 6 billion rows take 6,000 seconds, or 100 minutes.",
+          "A B-tree with 500 entries per node narrows the search 500 times at each level.",
+          "500 × 500 × 500 × 500 = 62.5 billion, so 4 levels are enough for 6 billion rows.",
+          "Four small reads, most of them from memory: a few milliseconds at worst."
+        ]
+      }
+    },
+    {
+      "heading": "The NoSQL families",
+      "paragraphs": [
+        "NoSQL stores were built for workloads that outgrew one machine. Most spread data over many servers automatically, using a key to decide where each item lives, so capacity grows by adding servers. To make that possible they give up joins and usually limit a transaction to a single item. There are four main kinds."
+      ],
+      "table": {
+        "columns": ["Kind", "Data looks like", "Strong at", "Examples"],
+        "rows": [
+          ["Key-value", "A key and a value the store does not look inside", "Very fast get and put by key: sessions, carts, short links", "Redis, DynamoDB"],
+          ["Document", "Self-contained records with nested fields, like JSON", "Records whose fields vary; fetching a whole object at once", "MongoDB, Firestore"],
+          ["Wide-column", "Rows grouped by a partition key and sorted within it", "Very high write rates; reading a range, such as a chat's latest messages", "Cassandra, HBase"],
+          ["Graph", "Nodes and the links between them", "Following relationships several steps deep, such as friends of friends", "Neo4j"]
+        ]
+      }
+    },
+    {
+      "heading": "What you give up and what you gain",
+      "paragraphs": [
+        "Without joins, you store data in the shape you will read it. If a screen shows a post with its author's name, the name is copied into the post. This is denormalisation. A read becomes one lookup, but the same fact now lives in many places, and every copy must be updated when it changes.",
+        "Consistency is often relaxed as well. Data is copied to several servers, and when the network between them fails, a store must either refuse some requests or answer with data that may be out of date. That choice is what the CAP theorem describes. Many NoSQL stores keep answering and let the copies catch up later, which is called eventual consistency. It is fine for a count of likes and unacceptable for an account balance.",
+        "In return you get capacity that grows by adding servers, very high write rates, steady low latency for simple lookups, and records whose fields can change without altering a table."
+      ]
+    },
+    {
+      "heading": "Let the access pattern decide",
+      "paragraphs": [
+        "List the main queries and establish four things about them: whether any change must touch several records together; whether reads are by one key, by a range, or by arbitrary filters and joins; how many writes a second and how much data in total; and whether a reader may see data a few seconds old.",
+        "Numbers settle the borderline cases. A URL shortener with 39 writes a second and 3 TB of data fits one relational database with a cache in front, even though its only query is a lookup by key. A chat system writing tens of thousands of messages a second does not, which is why Discord stored messages in Cassandra and Facebook Messenger used HBase."
+      ],
+      "table": {
+        "columns": ["When the system needs", "Reach for", "Because"],
+        "rows": [
+          ["Money, bookings or stock: several rows changing together", "Relational", "ACID transactions"],
+          ["Lookups by one key at very high volume", "Key-value", "The shortest path to the data; scales out by key"],
+          ["Append-heavy data read by owner and time: messages, events, metrics", "Wide-column", "High write rate; cheap range reads within a partition"],
+          ["Records with varied, nested fields, such as a product catalogue", "Document", "Flexible fields; one read per object"],
+          ["Queries that follow relationships", "Graph", "Traversals that would take many joins"],
+          ["Search by the words in a text", "A search index such as Elasticsearch", "Built to map words to documents"],
+          ["Photos, video and files", "Object storage such as Amazon S3", "Cheap, durable space for large objects"]
+        ]
+      }
+    },
+    {
+      "heading": "Using more than one store",
+      "paragraphs": [
+        "Large systems rarely pick one. Each kind of data goes to the store that suits it. An online shop might keep orders and payments in PostgreSQL, sessions and carts in Redis, a searchable product catalogue in Elasticsearch, and product images in object storage.",
+        "The price is operational. Every store must be run, monitored and backed up, and the same fact may now exist in two of them. Decide which store is the source of truth for each piece of data, and treat the others as copies derived from it that may lag. A new product is written to the database first and reaches the search index a moment later."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "One shop, four stores. PostgreSQL is the source of truth for products and orders, and the search index is a copy fed from it.",
+        "nodes": [
+          { "id": "app", "label": "App servers", "column": 0 },
+          { "id": "redis", "label": "Redis", "column": 1, "note": "Sessions and carts" },
+          { "id": "pg", "label": "PostgreSQL", "column": 1, "note": "Products, orders, payments" },
+          { "id": "es", "label": "Elasticsearch", "column": 1, "note": "Product search" },
+          { "id": "s3", "label": "Object storage", "column": 1, "note": "Product images" }
+        ],
+        "edges": [
+          { "from": "app", "to": "redis" },
+          { "from": "app", "to": "pg" },
+          { "from": "app", "to": "es" },
+          { "from": "app", "to": "s3" },
+          { "from": "pg", "to": "es", "label": "copy changes" }
+        ]
+      }
+    },
+    {
+      "heading": "How the choice goes wrong",
+      "paragraphs": [
+        "The usual mistake is choosing a NoSQL store for scale the system does not have, then finding the product needs a join or a transaction the store cannot do. If the estimates fit one machine with replicas, start relational. It keeps the most options open."
+      ],
+      "points": [
+        "A partition key that sends most traffic to one server, such as a celebrity's ID or today's date. Adding servers then adds no capacity where it is needed.",
+        "A query that filters on a column with no index: fast in testing, a full scan in production.",
+        "A relational design pushed past one primary's write limit with no plan to shard.",
+        "Copies of denormalised data drifting apart because one update path was forgotten."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "The core write is a booking, which has to check availability and reserve the room as one step, so I need transactions and I'll use a relational database. Volume is a few hundred writes a second, well within one primary with replicas. I'd serve search from a separate index fed from that database.",
+    "mid": "You pick a reasonable database, know how SQL and NoSQL differ, and can describe the main tables or keys.",
+    "senior": "You derive the choice from the access pattern and the numbers. You name what the chosen store cannot do and how the design copes, pick partition keys and indexes for the main queries, and split data across stores where needs differ, stating which one is the source of truth.",
+    "mistakes": [
+      "Saying NoSQL because it scales, without a number showing that a relational database would not cope.",
+      "Choosing a store before listing the queries it has to answer.",
+      "Forgetting that a key-value or wide-column store cannot join or filter by arbitrary columns.",
+      "Putting money or inventory in an eventually consistent store without explaining how double spending is prevented."
+    ]
+  },
+  "recap": [
+    "List the queries and their volumes first; the access pattern picks the database.",
+    "Relational databases give joins and ACID transactions, and are limited by writes to a single primary.",
+    "NoSQL stores scale out by key and give up joins, multi-item transactions and often immediate consistency.",
+    "A query is fast only if a key or an index supports it, and every index slows writes.",
+    "Using several stores is normal; name one source of truth for each piece of data."
+  ]
+}

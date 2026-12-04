@@ -1,0 +1,140 @@
+{
+  "id": "unique-ids",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 12,
+  "title": "Unique IDs in a distributed system",
+  "summary": "Give every record an identifier that no other record shares, when many machines are creating records at once.",
+  "minutes": 12,
+  "notesChapters": [7],
+  "usedIn": ["unique-id-generator", "url-shortener", "chat-system", "payment-system"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Every record needs an identifier, or ID, that no other record shares: an order number, a message ID, a user ID. On a single database this is free. An auto-increment column hands out 1, 2, 3 and so on, and the database guarantees that no two rows get the same number.",
+        "That stops working when the data is split across several database servers, which is called sharding. If each shard counts on its own, two of them will issue ID 1001 for different records. If they all ask one shared counter, every insert in the system waits on one machine, and when that machine fails nothing can be created.",
+        "The usual interview requirements are: unique, numeric, small enough to fit in 64 bits, roughly sortable by creation time, and produced at 10,000 or more a second without the generators having to talk to each other."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Two shards each run their own auto-increment counter. Both issue 1001, and the ID no longer identifies one record.",
+        "nodes": [
+          { "id": "app", "label": "App servers", "column": 0 },
+          { "id": "s1", "label": "Database shard 1", "column": 1, "note": "Next ID: 1001" },
+          { "id": "s2", "label": "Database shard 2", "column": 1, "note": "Next ID: 1001" },
+          { "id": "clash", "label": "Two records, one ID", "column": 2, "note": "Order 1001 exists twice" }
+        ],
+        "edges": [
+          { "from": "app", "to": "s1", "label": "insert" },
+          { "from": "app", "to": "s2", "label": "insert" },
+          { "from": "s1", "to": "clash" },
+          { "from": "s2", "to": "clash" }
+        ]
+      }
+    },
+    {
+      "heading": "Four ways to generate IDs",
+      "paragraphs": [
+        "Multi-master increments keep auto-increment, but have each of k database servers count in steps of k from a different starting number. With two servers, one issues 1, 3, 5 and the other 2, 4, 6. They never collide, but adding a third server means changing the step everywhere, and IDs from different servers do not sort by time.",
+        "A UUID, or universally unique identifier, is a 128-bit value that any machine can generate on its own. The common version 4 is random, and a collision is so unlikely that it can be ignored. Nothing needs coordinating. The costs are size, twice 64 bits, and random order, which scatters inserts across a database index.",
+        "A ticket server is one database whose only job is to hand out auto-increment numbers to everyone else, an approach made known by Flickr. The IDs are small and ordered. It is also a single point of failure, and each ID costs a network call unless app servers fetch them in blocks.",
+        "Snowflake, designed at Twitter, has each machine build a 64-bit ID from the current time, its own machine number and a counter. No machine consults another, and the IDs sort by time."
+      ],
+      "table": {
+        "columns": ["Approach", "Size", "Sorts by time", "Main weakness"],
+        "rows": [
+          ["Multi-master increments", "64 bits", "No", "Hard to add or remove servers"],
+          ["UUID version 4", "128 bits", "No", "Large, and in random order"],
+          ["Ticket server", "64 bits", "Yes", "A single point of failure"],
+          ["Snowflake", "64 bits", "Yes, roughly", "Depends on machine clocks"]
+        ]
+      }
+    },
+    {
+      "heading": "The Snowflake layout",
+      "paragraphs": [
+        "A Snowflake ID is one 64-bit number divided into fields. From the most significant bit: 1 sign bit that is always 0, so the ID is positive in languages whose integers are signed. Then 41 bits of timestamp, 5 bits for the data centre, 5 bits for the machine within it, and 12 bits of sequence number.",
+        "The timestamp is the number of milliseconds since a starting date that the system chooses, called its epoch. Because it occupies the highest bits, a later ID is a larger number, and sorting by ID sorts by creation time.",
+        "Generating an ID needs no network call. The generator reads its clock. If the millisecond is the same as for the previous ID, it adds one to the sequence. If the sequence is used up, it waits for the next millisecond. When the millisecond is new, the sequence restarts at 0."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The 64 bits of a Snowflake ID, most significant first. 1 + 41 + 5 + 5 + 12 = 64.",
+        "nodes": [
+          { "id": "sign", "label": "Sign", "column": 0, "note": "1 bit, always 0" },
+          { "id": "time", "label": "Timestamp", "column": 1, "note": "41 bits, milliseconds" },
+          { "id": "dc", "label": "Data centre", "column": 2, "note": "5 bits, 32 sites" },
+          { "id": "machine", "label": "Machine", "column": 3, "note": "5 bits, 32 per site" },
+          { "id": "seq", "label": "Sequence", "column": 4, "note": "12 bits, 4,096 per ms" }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "heading": "The arithmetic",
+      "paragraphs": [
+        "The width of each field sets a hard limit, and an interviewer will expect the limits to be worked out.",
+        "The timestamp field runs out about 69 years after the epoch, so the choice of epoch matters. Counting from 1970 would have used up most of it already. Twitter's epoch is in November 2010, so its IDs last until about 2080. Choose a date close to launch.",
+        "The split can be changed to suit the system. A service with a handful of machines and very high volume could move bits from the machine fields to the sequence. More timestamp bits buy a longer life."
+      ],
+      "example": {
+        "title": "What the bit widths allow",
+        "lines": [
+          "Timestamp: 2^41 is about 2.2 trillion milliseconds.",
+          "2.2 trillion ms ÷ 1,000 ÷ 86,400 ÷ 365 is about 69.7 years, counted from the epoch.",
+          "Data centre and machine: 2^5 × 2^5 = 32 × 32 = 1,024 generators.",
+          "Sequence: 2^12 = 4,096 IDs per millisecond on each machine, about 4.1 million a second.",
+          "A requirement of 10,000 a second is 10 per millisecond, far inside one machine's 4,096."
+        ]
+      }
+    },
+    {
+      "heading": "Clocks, the thing it depends on",
+      "paragraphs": [
+        "Snowflake swaps coordination for trust in each machine's clock, and clocks are imperfect. They drift, and the Network Time Protocol, NTP, which keeps servers in step, sometimes corrects a fast clock by moving it backwards.",
+        "A clock that goes backwards is dangerous. The generator could reuse a millisecond it has already issued IDs for, and produce duplicates. The defence is to remember the last timestamp used. If the clock reads earlier than that, the generator refuses to issue IDs until the clock has caught up.",
+        "Clocks on different machines also disagree with each other, usually by a few milliseconds. Two IDs created close together on different machines may therefore sort in the wrong order. Snowflake IDs are roughly ordered by time, not strictly.",
+        "The second dependency is that no two generators share a machine number. Numbers are assigned when a generator starts, from configuration or from a coordination service such as ZooKeeper. That is the only coordination in the design, and it happens once per start, not once per ID."
+      ]
+    },
+    {
+      "heading": "When ordering matters",
+      "paragraphs": [
+        "Time-ordered IDs earn their keep in three ways. Sorting by ID gives newest-first without a separate index on creation time. Paging through results is cheap: ask for the 20 rows with IDs below the last one seen. And new rows always land at the end of the database's index, which is faster than inserting at random positions.",
+        "Ordering has costs too. An ordered ID reveals when a record was created. A plain counter also reveals how many records exist and lets anyone guess the next one. IDs that appear in public URLs and must not be guessable should be random, or be paired with a random token.",
+        "Where strict order matters, such as the messages inside one chat, do not rely on timestamps taken on several machines. Use a sequence number kept per conversation."
+      ]
+    },
+    {
+      "heading": "How to choose",
+      "paragraphs": [
+        "State the requirements first, because they decide the answer. The two that separate these options are whether IDs must sort by time and whether they must fit in 64 bits."
+      ],
+      "points": [
+        "One database and no plan to shard: auto-increment is enough.",
+        "No need for ordering or for 64 bits: UUIDs are the least work. The newer version 7 puts a timestamp first so it sorts by time, but it is still 128 bits.",
+        "Moderate scale and a wish for plain numbers: a ticket server with a standby, handing out IDs in blocks.",
+        "High volume, 64 bits and time ordering: Snowflake."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "The IDs need to be 64-bit, sortable by time and generated at over 10,000 a second, so I'll use a Snowflake-style generator: 41 bits of millisecond timestamp, 10 bits of machine ID and a 12-bit sequence. Each machine can produce 4,096 IDs a millisecond without talking to any other. The risk is the clock, so a generator refuses to issue IDs if its clock moves backwards.",
+    "mid": "You explain why auto-increment breaks across servers, list the options with a weakness for each, and describe the fields of a Snowflake ID.",
+    "senior": "You derive the limits from the bit widths: about 69 years, 1,024 machines, 4,096 IDs a millisecond. You cover how machine numbers are assigned, what happens when a clock moves backwards, and that ordering across machines is approximate. You also say when a simpler option is the better answer.",
+    "mistakes": [
+      "Proposing a single auto-increment database for a system that is sharded or spread across regions.",
+      "Choosing UUIDs without noticing a requirement for 64 bits or for time ordering.",
+      "Saying Snowflake IDs are strictly ordered, when across machines they are only as ordered as the clocks agree.",
+      "Forgetting that machine numbers must be unique, and not saying how they are assigned."
+    ]
+  },
+  "recap": [
+    "Separate auto-increment counters collide, and one shared counter is a bottleneck and a single point of failure.",
+    "UUIDs need no coordination but are 128 bits, and version 4 is unordered.",
+    "Snowflake packs a 41-bit timestamp, 10 bits of machine ID and a 12-bit sequence into 64 bits.",
+    "That gives about 69 years, 1,024 machines and 4,096 IDs per millisecond on each machine.",
+    "Snowflake depends on clocks: guard against a clock moving backwards, and treat ordering across machines as approximate."
+  ]
+}

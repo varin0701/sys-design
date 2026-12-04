@@ -1,0 +1,134 @@
+{
+  "id": "key-value-store",
+  "title": "Design a Key-Value Store",
+  "summary": "A distributed database like Dynamo or Cassandra that stores small values under unique keys and offers just put and get.",
+  "notesChapter": 6,
+  "scale": {
+    "readWriteRatio": 4,
+    "designTrafficRps": 50000,
+    "given": [
+      "10 billion key-value pairs, about 1 KB each and never more than 10 KB.",
+      "About 40,000 reads and 10,000 writes per second.",
+      "Every pair is kept on 3 replicas.",
+      "One node holds about 2 TB of data."
+    ],
+    "notes": [
+      "10 billion pairs × 1 KB = 10 TB. With 3 replicas that is 30 TB.",
+      "30 TB ÷ 2 TB per node = 15 nodes, before adding headroom.",
+      "With R = 2 and writes sent to all 3 replicas: 40,000 × 2 + 10,000 × 3 = 110,000 replica operations a second, about 7,300 per node."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a distributed key-value store.",
+    "difficulty": "Core",
+    "topics": ["CAP theorem", "Replication", "Quorum", "Consistent hashing"],
+    "clarify": [
+      { "ask": "What operations are needed?", "answer": "Just put(key, value) and get(key). No range queries and no transactions." },
+      { "ask": "How big are the keys and values?", "answer": "Small. A pair is about 1 KB on average and never more than 10 KB." },
+      { "ask": "How much data?", "answer": "About 10 billion pairs and growing, so it must scale by adding nodes." },
+      { "ask": "How much traffic?", "answer": "About 40,000 reads and 10,000 writes a second." },
+      { "ask": "When the network splits, which matters more: consistency or availability?", "answer": "Availability. A briefly stale read is tolerable, but the level of consistency should be tunable." },
+      { "ask": "How many copies of each pair?", "answer": "3 replicas, spread across data centres where possible." },
+      { "ask": "What hardware does it run on?", "answer": "Ordinary servers. Assume one node holds about 2 TB of data." },
+      { "ask": "How fast must it be?", "answer": "Low latency: reads and writes should take a few milliseconds." }
+    ],
+    "functional": [
+      { "text": "put(key, value) stores a pair or overwrites the existing one.", "keywords": ["put", "write", "set", "insert", "upsert"] },
+      { "text": "get(key) returns the value stored under a key.", "keywords": ["get", "read", "retriev", "fetch", "lookup", "look up"] },
+      { "text": "Data is partitioned across many nodes, and nodes can be added or removed without downtime.", "keywords": ["partition", "shard", "add nodes", "scale out", "consistent hashing", "auto-scal", "autoscal", "automatic scaling"] },
+      { "text": "Each pair is replicated to several nodes.", "keywords": ["replica", "replicat", "copies", "3 copies", "three copies"], "must": false },
+      { "text": "Pairs are small, at most 10 KB, and there are no range queries or transactions.", "keywords": ["10 kb", "10kb", "small", "range quer", "transaction"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Highly available: reads and writes succeed even when some nodes are down.", "keywords": ["availab", "uptime", "fault", "always on", "single point"] },
+      { "text": "Scalable: capacity grows by adding nodes.", "keywords": ["scal", "horizontal", "add nodes", "adding nodes", "big data"] },
+      { "text": "Low latency for reads and writes.", "keywords": ["latency", "fast", "millisecond", "ms", "quick"] },
+      { "text": "Tunable consistency: eventual by default, stronger when a caller asks for it.", "keywords": ["consisten", "eventual", "tunable", "quorum", "stale"] },
+      { "text": "Durable: an acknowledged write survives the loss of a node.", "keywords": ["durab", "persist", "lost", "lose", "survive"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "10 billion pairs at about 1 KB each, with every pair stored on 3 replicas. About how much storage, in terabytes?",
+        "unit": "TB",
+        "min": 26,
+        "max": 35,
+        "hint": "10 billion × 1 KB is 10 TB for one copy. One terabyte is a billion kilobytes.",
+        "working": "10,000,000,000 × 1 KB = 10 TB for one copy. 10 TB × 3 replicas = 30 TB."
+      },
+      {
+        "kind": "number",
+        "prompt": "The store needs 30 TB and one node holds about 2 TB. How many nodes?",
+        "unit": "nodes",
+        "min": 13,
+        "max": 18,
+        "hint": "Divide the total by what one node holds.",
+        "working": "30 TB ÷ 2 TB = 15 nodes, before adding headroom for growth and failures."
+      },
+      {
+        "kind": "number",
+        "prompt": "The store serves 40,000 reads and 10,000 writes a second. Each read asks 2 replicas and each write goes to all 3. About how many replica operations per second in total?",
+        "unit": "ops/s",
+        "min": 95000,
+        "max": 125000,
+        "hint": "Multiply reads by 2 and writes by 3, then add.",
+        "working": "40,000 × 2 = 80,000 and 10,000 × 3 = 30,000. 80,000 + 30,000 = 110,000 replica operations a second, about 7,300 on each of 15 nodes."
+      }
+    ],
+    "api": [
+      { "text": "put(key, value) stores the pair and returns once enough replicas have acknowledged it.", "keywords": ["put", "set(", "write(", "upsert"] },
+      { "text": "get(key) returns the value, or every conflicting version if the replicas disagree.", "keywords": ["get", "read(", "fetch("] },
+      { "text": "A read also returns a version context, which the client passes back with its next write to that key.", "keywords": ["context", "version", "vector clock"], "must": false },
+      { "text": "Each call can state its consistency level, which sets how many replicas must answer.", "keywords": ["consistency level", "quorum", "tunable", "per request", "per-request", "how many replicas"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "Nodes sit on a consistent hashing ring with virtual nodes, and a key's position on the ring decides where it lives.", "keywords": ["consistent hash", "ring", "virtual node", "vnode", "partition"], "why": "Adding or removing a node moves only a small share of the keys, and virtual nodes even out the load." },
+        { "text": "Each pair is replicated to the next N distinct nodes clockwise on the ring, with N = 3, in different data centres where possible.", "keywords": ["replica", "replicat", "three copies", "3 copies", "n = 3", "n=3"], "why": "Copies on separate machines and sites keep the data available and safe when one of them fails." },
+        { "text": "Any node can act as coordinator for a request, passing it to the replicas. There is no master.", "keywords": ["coordinator", "decentral", "leaderless", "no master", "masterless", "peer-to-peer", "peer to peer"], "why": "When every node does the same job, there is no single point of failure." },
+        { "text": "Reads and writes use quorums: a write waits for W replicas and a read for R.", "keywords": ["quorum", "tunable", "majority", "w replicas", "r replicas"], "why": "Choosing W and R trades consistency against latency, one request at a time." },
+        { "text": "On each node a write goes to a commit log and an in-memory table, which is flushed to SSTables on disk. Bloom filters speed up reads.", "keywords": ["commit log", "memtable", "sstable", "lsm", "bloom", "write-ahead", "wal", "memory cache"], "must": false, "why": "Appending to a log makes writes fast and safe, and bloom filters save a read from checking every file." },
+        { "text": "Nodes use a gossip protocol to share membership and detect failures.", "keywords": ["gossip", "heartbeat", "failure detect", "membership"], "must": false, "why": "Without a master, nodes have to learn from each other who is alive." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "With N = 3 replicas, how do you choose W and R, and what does each choice cost?",
+        "points": [
+          { "text": "W is how many replicas must acknowledge a write before it succeeds, and R is how many must respond before a read returns.", "keywords": ["ack", "respon", "wait", "write quorum", "read quorum"] },
+          { "text": "When W + R > N, every read overlaps the latest write on at least one replica, which gives strong consistency. A common choice is W = 2, R = 2.", "keywords": ["r > n", "r>n", "overlap", "strong", "at least one", "w = 2", "w=2", "majority"] },
+          { "text": "Larger W or R means higher latency, because the coordinator waits for the slowest replica it needs. W = 1 gives fast writes and R = 1 gives fast reads.", "keywords": ["latency", "slow", "fast read", "fast write", "trade", "w = 1", "r = 1"] },
+          { "text": "When W + R is N or less, a read can miss the latest write, so the store is only eventually consistent.", "keywords": ["eventual", "stale", "not guaranteed", "weak"], "must": false }
+        ]
+      },
+      {
+        "prompt": "Two clients update the same key on different replicas at the same moment. How does the store detect and resolve the conflict?",
+        "points": [
+          { "text": "Every write creates a new version, tagged with a vector clock: a list of node and counter pairs.", "keywords": ["vector clock", "version", "counter"] },
+          { "text": "If every counter in one clock is less than or equal to the other's, it is an ancestor and can be dropped. Otherwise the two versions are siblings, written concurrently.", "keywords": ["ancestor", "sibling", "concurrent", "descend", "less than or equal", "compare"] },
+          { "text": "A read returns all the siblings, and the client or application merges them and writes the result back.", "keywords": ["merge", "reconcil", "application", "client resolves", "resolved by the client", "app logic"] },
+          { "text": "The simpler alternative, last write wins by timestamp, silently drops one of the updates. Vector clocks avoid that but grow, so old entries are trimmed.", "keywords": ["last write wins", "last-write-wins", "lww", "timestamp", "trim", "truncat", "grow"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "One of a key's three replica nodes goes down for ten minutes. What happens to reads and writes, and how does the node get its missing data?",
+        "points": [
+          { "text": "The failure is detected by gossip: the node's heartbeat counter stops rising and several nodes agree it is down.", "keywords": ["gossip", "heartbeat", "failure detect"] },
+          { "text": "A sloppy quorum keeps requests succeeding: the coordinator skips the dead node and uses the first healthy nodes on the ring.", "keywords": ["sloppy", "healthy", "next node", "other replicas", "remaining replicas", "two of three", "skip"] },
+          { "text": "Hinted handoff: the stand-in node keeps the writes meant for the dead node and passes them on when it returns.", "keywords": ["hint", "handoff", "hand off", "hand-off", "replay", "stand-in", "pass them on"] }
+        ]
+      },
+      {
+        "prompt": "A replica has been down for days and comes back with stale data. How do you bring it back in step without comparing every key?",
+        "points": [
+          { "text": "The replicas compare Merkle trees: hash trees built over buckets of the key range.", "keywords": ["merkle", "hash tree", "anti-entropy", "anti entropy"] },
+          { "text": "Compare the root hashes first. If they differ, walk down the children to find the buckets that differ and copy only those.", "keywords": ["root", "bucket", "children", "child", "subtree", "recurs", "only the diff"] },
+          { "text": "If the node is gone for good, a new node takes over its ranges and copies the data from the other replicas.", "keywords": ["new node", "replacement", "stream", "bootstrap", "re-replicat", "takes over"], "must": false }
+        ]
+      }
+    ]
+  }
+}

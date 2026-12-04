@@ -1,0 +1,195 @@
+{
+  "id": "time-series-storage",
+  "track": "patterns",
+  "group": "Storing data",
+  "order": 16,
+  "title": "Time-series data",
+  "summary": "Measurements stamped with a time are written constantly, never changed and read by time range, and a store built around those facts is far smaller and faster than a general database.",
+  "minutes": 14,
+  "notesChapters": [20, 21],
+  "usedIn": ["metrics-monitoring", "ad-click-aggregation"],
+  "sections": [
+    {
+      "heading": "What makes time-series data different",
+      "paragraphs": [
+        "A time series is a sequence of measurements of the same thing, each stamped with the time it was taken: a server's CPU load every 10 seconds, a sensor's temperature, a share price, clicks on an advert per minute.",
+        "This data behaves unlike the rows of an ordinary application, in five ways. A store designed around them can be far smaller and faster than a general one."
+      ],
+      "points": [
+        "Append-only: a measurement is written once and never updated. The past does not change.",
+        "Write-heavy: points arrive constantly from every source. Reads are rare by comparison and come in bursts, such as during an outage.",
+        "Read by time range and label: \"average CPU of the web servers in us-west over the last 10 minutes\", not \"fetch row 42\".",
+        "Recent data matters most: Facebook found that about 85% of its metric queries were for the last 26 hours.",
+        "Value fades with age: second-by-second detail from last year is almost never needed."
+      ]
+    },
+    {
+      "heading": "The data model",
+      "paragraphs": [
+        "Each point has four parts: a metric name, a set of labels, a timestamp and a value. Labels, also called tags, are key-value pairs that say where the measurement came from.",
+        "One series is one unique combination of name and labels. The same metric from a different host is a different series. The database keeps an index from each label value to the series that carry it, an inverted index like the one in a search engine. A query uses it to pick out every series where the region is us-west, then reads only those series over the requested time range."
+      ],
+      "example": {
+        "title": "Two points from two series",
+        "lines": [
+          "cpu.load {host=web01, region=us-west} 1613707265 0.62",
+          "cpu.load {host=web02, region=us-west} 1613707265 0.43",
+          "The name is cpu.load. The labels are host and region. The timestamp is in seconds since 1970. The value is the reading.",
+          "The average across us-west at that instant is (0.62 + 0.43) / 2 = 0.525."
+        ]
+      }
+    },
+    {
+      "heading": "Why a general database struggles",
+      "paragraphs": [
+        "Take the monitoring system for a large company: 1,000 pools of 100 machines, each machine reporting 100 metrics. That is 10 million series. Sampled every 10 seconds, it is 1 million points a second and 86.4 billion a day.",
+        "In a general database each point is a row. A timestamp and a value are 16 bytes, and the series id, row overhead and index entry push that to around 50. 86.4 billion rows at 50 bytes is 4.3 TB a day. Each insert also updates an index tree at a random place on disk, which caps the write rate. And removing old data means deleting billions of rows, which is slow and leaves gaps in the files."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "A much smaller fleet, 600 machines, writing each point as its own row: 6,000 inserts a second. Nine collectors are comfortable. The general-purpose database is sent three times what it can take, and two thirds of the points are lost.",
+        "nodes": [
+          { "id": "client", "type": "client", "label": "600 Machines" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "c1", "type": "appServer", "label": "Collector 1" },
+          { "id": "c2", "type": "appServer", "label": "Collector 2" },
+          { "id": "c3", "type": "appServer", "label": "Collector 3" },
+          { "id": "c4", "type": "appServer", "label": "Collector 4" },
+          { "id": "c5", "type": "appServer", "label": "Collector 5" },
+          { "id": "c6", "type": "appServer", "label": "Collector 6" },
+          { "id": "c7", "type": "appServer", "label": "Collector 7" },
+          { "id": "c8", "type": "appServer", "label": "Collector 8" },
+          { "id": "c9", "type": "appServer", "label": "Collector 9" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "c1"], ["lb", "c2"], ["lb", "c3"], ["lb", "c4"], ["lb", "c5"], ["lb", "c6"], ["lb", "c7"], ["lb", "c8"], ["lb", "c9"],
+          ["c1", "db"], ["c2", "db"], ["c3", "db"], ["c4", "db"], ["c5", "db"], ["c6", "db"], ["c7", "db"], ["c8", "db"], ["c9", "db"]
+        ],
+        "trafficRps": 6000,
+        "readWriteRatio": 0
+      }
+    },
+    {
+      "heading": "What a time-series database does",
+      "paragraphs": [
+        "A time-series database, such as InfluxDB, Prometheus or TimescaleDB, is organised around the series, not the row. The points of one series are stored together in time order, with the timestamps in one run and the values in another.",
+        "That layout compresses very well. Samples taken every 10 seconds have timestamps that differ by 10 each time, so the store records only that the gap did not change, which takes a single bit. Each value is compared with the one before, and a reading that barely moved needs a few bits. Facebook's Gorilla store averaged 1.37 bytes a point, down from 16. At 2 bytes a point, a day of 86.4 billion points is about 170 GB.",
+        "Writes go to memory and to an append-only log on disk, which allows recovery after a crash. Every couple of hours the points in memory are written out as one immutable block covering that window of time, with its own index. Disk writes are sequential, a query for a time range opens only the blocks that overlap it, and expiring old data means deleting whole files."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The life of a point. Data is grouped into blocks by time, so old data is summarised or removed a whole block at a time.",
+        "nodes": [
+          { "id": "in", "label": "Incoming points", "column": 0 },
+          { "id": "mem", "label": "Memory block", "column": 1, "note": "the last 2 hours" },
+          { "id": "wal", "label": "Write-ahead log", "column": 1, "note": "for crash recovery" },
+          { "id": "block", "label": "2-hour disk blocks", "column": 2, "note": "immutable, compressed" },
+          { "id": "merged", "label": "Merged blocks", "column": 3, "note": "days of data per file" },
+          { "id": "rollup", "label": "Downsampled copy", "column": 4, "note": "1 point a minute or hour" },
+          { "id": "gone", "label": "Deleted", "column": 4, "note": "when retention ends" }
+        ],
+        "edges": [
+          { "from": "in", "to": "mem", "label": "append" },
+          { "from": "in", "to": "wal", "label": "append" },
+          { "from": "mem", "to": "block", "label": "flush" },
+          { "from": "block", "to": "merged", "label": "compact" },
+          { "from": "merged", "to": "rollup", "label": "summarise" },
+          { "from": "merged", "to": "gone", "label": "expire" }
+        ]
+      }
+    },
+    {
+      "heading": "Downsampling and retention",
+      "paragraphs": [
+        "Fine detail is needed for recent data only. Downsampling, also called a rollup, replaces old points with summaries over a longer interval: one point a minute, then one an hour. Retention is the rule for when each resolution is deleted.",
+        "A common policy keeps raw 10-second data for 7 days, 1-minute data for 30 days and 1-hour data for a year. The table shows what one series then holds: 112,440 points. Keeping raw data for the whole year would be 8,640 a day × 365 = 3,153,600 points, 28 times as many.",
+        "The cost is lost detail. A 30-second spike from 40% CPU to 100% moves the hourly average to only 40.5%. A rollup should therefore keep the minimum, maximum, sum and count for each interval, not the mean alone."
+      ],
+      "table": {
+        "columns": ["Resolution", "Kept for", "Points per series"],
+        "rows": [
+          ["10 seconds (raw)", "7 days", "8,640 × 7 = 60,480"],
+          ["1 minute", "30 days", "1,440 × 30 = 43,200"],
+          ["1 hour", "365 days", "24 × 365 = 8,760"],
+          ["All three", "Up to a year", "60,480 + 43,200 + 8,760 = 112,440"]
+        ]
+      }
+    },
+    {
+      "heading": "Getting the data in: pull versus push",
+      "paragraphs": [
+        "In the pull model, a collector fetches metrics from each server on a schedule, usually over HTTP from a /metrics page. Prometheus works this way. The collector needs an up-to-date list of servers, and a server that fails to answer is itself a useful signal. But a short-lived job can finish before it is ever asked, and every server must be reachable from the collector.",
+        "In the push model, an agent on each server sends its metrics to the collectors. Amazon CloudWatch and Graphite work this way. It suits short jobs and awkward networks, but silence is ambiguous: the server may be down, or only the network. Collectors sit behind a load balancer because a burst can flood them.",
+        "Either way, a queue such as Kafka is often placed between the collectors and the database, so that points are held, not lost, while the database is slow or down."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A metrics pipeline. The queue separates collecting from storing, and dashboards and alerts read from the database.",
+        "nodes": [
+          { "id": "servers", "label": "Servers", "column": 0, "note": "agent or /metrics page" },
+          { "id": "collect", "label": "Collectors", "column": 1, "note": "pull or receive pushes" },
+          { "id": "queue", "label": "Queue", "column": 2, "note": "holds points in an outage" },
+          { "id": "tsdb", "label": "Time-series database", "column": 3, "note": "blocks by time" },
+          { "id": "dash", "label": "Dashboards", "column": 4, "note": "queries by range and label" },
+          { "id": "alerts", "label": "Alerts", "column": 4, "note": "rules checked on a timer" }
+        ],
+        "edges": [
+          { "from": "servers", "to": "collect" },
+          { "from": "collect", "to": "queue" },
+          { "from": "queue", "to": "tsdb" },
+          { "from": "tsdb", "to": "dash" },
+          { "from": "tsdb", "to": "alerts" }
+        ]
+      }
+    },
+    {
+      "heading": "Cardinality: the thing that breaks it",
+      "paragraphs": [
+        "Cardinality is the number of distinct series. For one metric it is the product of the number of values each label can take. It matters because every active series costs memory, a few kilobytes for its index entry and its open block, whether it receives one point or a million.",
+        "A label with unbounded values multiplies the count beyond what any machine holds. The database runs out of memory, the label index grows larger than the data, and compression stops working because each series has only a handful of points.",
+        "Labels must come from small, fixed sets: region, host, endpoint, status. User ids, request ids, email addresses and raw URLs belong in logs. Collectors should enforce a series limit per metric and drop the labels that break it."
+      ],
+      "example": {
+        "title": "One request counter with three labels, then a fourth",
+        "lines": [
+          "endpoint (50 values) × status code (5) × host (1,000) = 250,000 series.",
+          "At about 4 KB each, that is 1 GB of memory, which is manageable.",
+          "Add a user_id label with 1 million users: up to 250,000 × 1,000,000 = 250 billion series.",
+          "Even if only 1 combination in 1,000 ever occurs, that is 250 million series and about 1 TB of memory."
+        ]
+      }
+    },
+    {
+      "heading": "Other failures, and when not to use one",
+      "paragraphs": [
+        "A time-series database gives up updates, joins and transactions to get its speed. Do not use one for records that change, such as orders or balances, or as the only record where every event must be kept exactly, such as billing: metrics pipelines accept losing the occasional point. And at a few thousand points a day, a table indexed by series and time in an ordinary database is enough."
+      ],
+      "points": [
+        "A dashboard asking for a year at 10-second resolution reads millions of points per series. Send long ranges to the rollups and cap the range of a query.",
+        "Ingestion outruns the database: the queue absorbs a burst, but a lasting gap needs more database shards, split by series.",
+        "The monitoring system fails in the same outage it should report. Run it on separate infrastructure.",
+        "Short-lived containers create a fresh series each time one starts, so cardinality creeps up without any new label."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Metrics are append-only and read by time range, so I'll store them in a time-series database, not a relational one. At 10 million series sampled every 10 seconds that is a million points a second, which compresses to about 2 bytes a point. I'd keep raw data for 7 days, roll it up to 1-minute and then 1-hour points, and keep label cardinality bounded.",
+    "mid": "You recognise the workload as time-series, describe the model of name, labels, timestamp and value, and choose a time-series database with a reason.",
+    "senior": "You estimate points per second and bytes per day, and use them to justify compression, time-partitioned blocks, downsampling and a retention policy. You place a queue in front of the database and say what it does and does not protect against. You name cardinality as the main risk and say how you would bound it.",
+    "mistakes": [
+      "Storing every point as a row in a relational table and planning to delete old rows later.",
+      "Putting a user id or request id in a label.",
+      "Keeping full-resolution data for ever, with no rollups and no retention policy.",
+      "Downsampling to averages only, which hides the spikes the metrics exist to reveal."
+    ]
+  },
+  "recap": [
+    "Time-series data is append-only, write-heavy, and read by time range and label, mostly for recent hours.",
+    "A point is a metric name, labels, a timestamp and a value, and each unique name and label set is one series.",
+    "Time-series databases store each series together, compress a point to a byte or two, and keep data in blocks by time.",
+    "Downsampling and retention cut a year of 10-second data from about 3.15 million points per series to about 112,000.",
+    "Cardinality is the limit: every label value multiplies the number of series, so labels must come from small fixed sets."
+  ]
+}

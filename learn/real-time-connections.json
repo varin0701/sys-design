@@ -1,0 +1,184 @@
+{
+  "id": "real-time-connections",
+  "track": "patterns",
+  "group": "Serving traffic",
+  "order": 6,
+  "title": "Real-time connections: polling, long polling and WebSockets",
+  "summary": "When the server has news the client has not asked for, keep a connection open so the server can send it, and plan for what all those open connections cost.",
+  "minutes": 13,
+  "notesChapters": [12, 17],
+  "usedIn": ["chat-system", "nearby-friends", "google-drive"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Ordinary HTTP works one way round: the client asks, the server answers, and the exchange is over. The server cannot speak first. That suits loading a page or saving a form, where nothing happens until the user acts.",
+        "Chat breaks this model. When Asha sends Ben a message, the server has something for Ben, but Ben's app has not asked for anything. The same is true of a live score, a driver's position on a map, or a notice that a shared file has changed. The data is on the server, and the client does not know to fetch it.",
+        "Every technique in this lesson is a way round that one limit. They differ in how quickly the news arrives and in what the server pays to deliver it."
+      ]
+    },
+    {
+      "heading": "Short polling, and why it wastes work",
+      "paragraphs": [
+        "The first answer is to keep asking. In short polling the client sends a request every few seconds to check whether anything is new. Usually nothing is.",
+        "Take 10,000 people with a chat app open. Each sends a message about every 200 seconds, so the system carries 50 real messages a second. If each client polls every 2 seconds, that is 5,000 polls a second on top. About 99% of the requests carry no news, yet each one costs a full request with its headers and, in a plain design, a database query. A message still waits up to 2 seconds to be seen.",
+        "Polling less often cuts the load and slows delivery by the same factor. No interval is both cheap and prompt."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "Short polling with 10,000 users online: 5,000 polls and 50 real messages a second. The six app servers are strained, and the database is asked for about two and a half times what it can do, so most requests fail.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"], ["app6", "db"]
+        ],
+        "trafficRps": 5050,
+        "readWriteRatio": 100
+      }
+    },
+    {
+      "heading": "Three ways to hold a connection open",
+      "paragraphs": [
+        "The better answers keep a connection open so the server can use it the moment it has something to send.",
+        "Long polling: the client sends a request and the server does not answer until it has data, or until a timeout of perhaps 30 seconds. The client then asks again at once. Empty answers mostly disappear, but every message still costs a whole request and response.",
+        "Server-sent events, or SSE: the client makes one HTTP request and the server keeps the response open, writing events down it as they happen. Data flows one way only, from server to client. Browsers reconnect by themselves if the stream drops.",
+        "WebSocket: the connection starts as an HTTP request that asks to upgrade. Once the server agrees, the same TCP connection carries small messages in both directions for as long as it stays open, with a few bytes of overhead each. It runs over the usual web ports, so firewalls let it through."
+      ],
+      "table": {
+        "columns": ["Technique", "Direction", "Delay", "What it costs"],
+        "rows": [
+          ["Short polling", "Client asks", "Up to the polling interval", "Mostly empty requests"],
+          ["Long polling", "Client asks, server waits", "Low", "A held request per client and a full request per message"],
+          ["Server-sent events", "Server to client only", "Low", "An open connection per client; the client sends by ordinary requests"],
+          ["WebSocket", "Both ways", "Lowest", "An open connection per client; the servers become stateful"]
+        ]
+      }
+    },
+    {
+      "heading": "What an open connection costs the server",
+      "paragraphs": [
+        "A WebSocket removes the wasted requests and puts a different load in their place: every online user holds a connection on some server for as long as the app is open.",
+        "An idle connection needs little processor time, but it does need memory for its buffers and session state. A common planning figure is 10 KB per connection. A well-tuned server can hold hundreds of thousands of them. The limit is memory and the message traffic passing through, not the number of ports.",
+        "The larger cost is that these servers are stateful: each one holds live connections that no other server has. A load balancer cannot move a user to another machine in the middle of a session. Adding servers does not rebalance the connections that already exist. Deploying new code closes connections, so servers are emptied and restarted a few at a time, which is called draining."
+      ],
+      "example": {
+        "title": "Sizing for 10 million users online at once",
+        "lines": [
+          "10 million connections × 10 KB = 100 GB of memory across the fleet.",
+          "Plan for 100,000 connections a server, which leaves room for the messages: 10,000,000 / 100,000 = 100 servers.",
+          "Add 20% spare so the fleet survives losing machines: 120 servers.",
+          "If each user sends one message a minute, that is 10,000,000 / 60 ≈ 167,000 messages a second, or about 1,400 on each server."
+        ]
+      },
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same 10,000 users on WebSockets. Only the 50 real messages a second arrive as work. The cost has moved to 10,000 open connections, about 100 MB of memory, which this picture does not show.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "ws1", "type": "appServer", "label": "Chat Server 1" },
+          { "id": "ws2", "type": "appServer", "label": "Chat Server 2" },
+          { "id": "db", "type": "database", "label": "Message Store" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "ws1"], ["lb", "ws2"],
+          ["ws1", "db"], ["ws2", "db"]
+        ],
+        "trafficRps": 50,
+        "readWriteRatio": 0
+      }
+    },
+    {
+      "heading": "Routing a message to the right server",
+      "paragraphs": [
+        "With a hundred chat servers, Asha is connected to one and Ben to another. Asha's server receives her message but has no connection to Ben. Something must carry it across.",
+        "One way is a connection registry: a shared key-value store, such as Redis, that records which server holds each user's connection. The entry is written when a user connects and removed when they disconnect. Asha's server looks up Ben, then forwards the message to his server, which writes it down his socket.",
+        "The other is publish and subscribe, or pub/sub. Each server subscribes to a channel for every user connected to it. Asha's server publishes to Ben's channel, and whichever server is subscribed receives the message. Senders need no lookup, but the pub/sub layer now carries every message and has to be scaled as well.",
+        "Either way, the message is saved before delivery is attempted. If Ben is offline there is no connection to find, and a push notification goes out through Apple's or Google's service instead."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Delivery with a connection registry. The message is stored first, so a failed delivery loses nothing.",
+        "nodes": [
+          { "id": "asha", "label": "Asha", "column": 0 },
+          { "id": "ben", "label": "Ben", "column": 0 },
+          { "id": "s1", "label": "Chat server 1", "column": 1, "note": "holds Asha's connection" },
+          { "id": "s2", "label": "Chat server 2", "column": 1, "note": "holds Ben's connection" },
+          { "id": "store", "label": "Message store", "column": 2, "note": "the durable copy" },
+          { "id": "registry", "label": "Connection registry", "column": 2, "note": "Ben is on server 2" }
+        ],
+        "edges": [
+          { "from": "asha", "to": "s1", "label": "1. send" },
+          { "from": "s1", "to": "store", "label": "2. save" },
+          { "from": "s1", "to": "registry", "label": "3. find Ben" },
+          { "from": "s1", "to": "s2", "label": "4. forward" },
+          { "from": "s2", "to": "ben", "label": "5. deliver" }
+        ]
+      }
+    },
+    {
+      "heading": "Heartbeats and presence",
+      "paragraphs": [
+        "A connection can die without either end being told. A phone enters a tunnel, and the server still believes the socket is open. To find out, each side sends a small message at a fixed interval, called a heartbeat. If none arrives for several intervals, the connection is declared dead and closed.",
+        "Presence, the green dot that shows someone is online, is built on the same signal. A client sends a heartbeat every 5 seconds or so, and the presence service marks the user offline only after about 30 seconds of silence. The delay is deliberate: a phone that loses signal for 3 seconds between cell towers should not flicker offline and back.",
+        "Telling other people is the expensive part. One status change published to 500 friends is 500 small messages. Large groups therefore fetch presence when the member list is opened and do not receive every change."
+      ]
+    },
+    {
+      "heading": "How it fails: reconnect storms",
+      "paragraphs": [
+        "When a server holding 100,000 connections dies, 100,000 clients notice within seconds and all try to reconnect. Each attempt costs an encrypted handshake, an authentication check, a registry write and a fetch of missed messages. Arriving together, they can overload the servers that survived, which then drop their own connections and enlarge the storm."
+      ],
+      "points": [
+        "Clients wait a random, growing delay before each retry, known as exponential backoff with jitter. This spreads 100,000 reconnects over a minute or more.",
+        "Keep spare capacity so the remaining servers can absorb a lost server's users.",
+        "Drain servers gradually during a deploy, and never restart the whole fleet at once.",
+        "Limit new connections per second at the load balancer, and tell the excess to retry later.",
+        "After reconnecting, the client sends the id of the last message it saw and fetches what it missed. The connection is a delivery path, not the record."
+      ]
+    },
+    {
+      "heading": "Choosing, and when not to hold a connection",
+      "paragraphs": [
+        "Use the lightest technique that meets the need. A persistent connection is justified when updates are frequent and a delay is visible to the user.",
+        "Keep ordinary requests for everything else. Login, profile edits and message history go to stateless servers behind a normal load balancer, and only the live traffic touches the stateful fleet."
+      ],
+      "points": [
+        "Updates about once a minute where a delay is fine, such as an unread count: short polling.",
+        "Server to client only, such as live scores, price tickers or the progress of a job: server-sent events.",
+        "Occasional notices, such as a file changing in a synced folder: long polling is enough.",
+        "Frequent, two-way and low delay, such as chat, multiplayer games, live location or shared editing: WebSocket."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Chat needs the server to push, so I'll keep a WebSocket open from each client to a chat server and use plain HTTP for everything else. Those servers are stateful, so I'll record which server holds each user's connection in Redis and route messages through that. At 10 million concurrent users and about 100,000 connections a server, that is roughly 100 chat servers before spare capacity.",
+    "mid": "You explain why request and response is not enough, compare polling, long polling and WebSockets, and choose WebSockets for chat with a reason.",
+    "senior": "You treat the connection fleet as stateful and size it by concurrent connections, not requests per second. You show how a message reaches the server that holds the recipient, what happens when the recipient is offline, and how a client recovers missed messages after a drop. You raise heartbeats, draining on deploy and reconnect storms without being asked.",
+    "mistakes": [
+      "Putting chat servers behind an ordinary load balancer and assuming any server can deliver to any user.",
+      "Sizing the WebSocket fleet by requests per second, when the limit is concurrent connections and memory.",
+      "Treating a message written to a socket as safely delivered, with no stored copy and no way to catch up after a reconnect.",
+      "Choosing WebSockets for updates that arrive once a minute, where polling would do."
+    ]
+  },
+  "recap": [
+    "HTTP lets only the client start an exchange, so server-initiated updates need polling or an open connection.",
+    "Short polling trades delay against wasted requests and wins on neither.",
+    "A WebSocket is one long-lived two-way connection per user, and it makes the servers that hold it stateful.",
+    "Size the fleet by concurrent connections, and keep a registry or pub/sub layer to find the server that holds each user.",
+    "Heartbeats detect dead connections, and backoff with jitter stops a server failure from becoming a reconnect storm."
+  ]
+}

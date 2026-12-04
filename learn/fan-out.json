@@ -1,0 +1,167 @@
+{
+  "id": "fan-out",
+  "track": "patterns",
+  "group": "Working asynchronously",
+  "order": 18,
+  "title": "Fan-out: push, pull and hybrid",
+  "summary": "Deliver one event to many recipients, and choose whether to pay for that when the event is written or when it is read.",
+  "minutes": 13,
+  "notesChapters": [11, 17],
+  "usedIn": ["news-feed", "notification-system", "nearby-friends", "chat-system"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Some events have one source and many recipients. A post has to appear for every follower. An alert goes to every subscriber. A message goes to every member of a group. Spreading one event out to its recipients is called fan-out.",
+        "The standard example is a news feed: the list of recent posts from the accounts a user follows, newest first. The work of connecting a post to its readers has to happen somewhere. It can be done when the post is written, once per follower. Or it can be done when a feed is read, once per account followed. That choice is the whole topic."
+      ]
+    },
+    {
+      "heading": "Fan-out on read: pull",
+      "paragraphs": [
+        "In the pull model a post is stored once, in its author's list of posts. Nothing else happens at write time. When a user opens their feed, the feed service looks up the accounts they follow, fetches the recent posts of each, merges them by time and returns the newest 20.",
+        "Writing is as cheap as it can be, and no work is spent on followers who never open the app. The cost falls on reads. A user who follows 300 accounts triggers 300 lookups and a merge every time they open the feed, and feeds are opened far more often than posts are written. The read is slow at the moment a person is waiting for it."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Pull. Nothing is prepared in advance, so each time the feed is opened the service gathers posts from every account the reader follows.",
+        "nodes": [
+          { "id": "reader", "label": "Reader", "column": 0, "note": "Follows 300 accounts" },
+          { "id": "feed", "label": "Feed service", "column": 1, "note": "Merges at read time" },
+          { "id": "a", "label": "Posts by account 1", "column": 2 },
+          { "id": "b", "label": "Posts by account 2", "column": 2 },
+          { "id": "c", "label": "Posts by account 300", "column": 2 }
+        ],
+        "edges": [
+          { "from": "reader", "to": "feed", "label": "open feed" },
+          { "from": "feed", "to": "a", "label": "fetch recent" },
+          { "from": "feed", "to": "b" },
+          { "from": "feed", "to": "c" }
+        ]
+      }
+    },
+    {
+      "heading": "Fan-out on write: push",
+      "paragraphs": [
+        "In the push model every user has a feed that is built ahead of time: a list of post IDs held in a cache such as Redis. When someone posts, a fan-out service looks up their followers and adds the new post's ID to each follower's list.",
+        "Reading a feed is now one lookup of a list that is already made, which is why it is fast. The cost has moved to the write: one post becomes one feed write per follower. That work is done by workers reading from a message queue, so the author gets a response as soon as the post is saved, and the fan-out happens in the background."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Push. The post is saved once, then workers add its ID to the feed of every follower. The author's request ends at step 2.",
+        "nodes": [
+          { "id": "author", "label": "Author", "column": 0 },
+          { "id": "post", "label": "Post service", "column": 1, "note": "Saves the post once" },
+          { "id": "queue", "label": "Queue", "column": 2, "note": "Fan-out jobs wait here" },
+          { "id": "workers", "label": "Fan-out workers", "column": 3, "note": "One write per follower" },
+          { "id": "feeds", "label": "Follower feeds", "column": 4, "note": "Lists of post IDs" }
+        ],
+        "edges": [
+          { "from": "author", "to": "post", "label": "1. post" },
+          { "from": "post", "to": "queue", "label": "2. add job" },
+          { "from": "queue", "to": "workers", "label": "3. take job" },
+          { "from": "workers", "to": "feeds", "label": "4. add post ID" }
+        ]
+      }
+    },
+    {
+      "heading": "What it does to the numbers",
+      "paragraphs": [
+        "For ordinary accounts push is the clear winner. Take 10 million daily users who each follow 200 accounts, have 200 followers, post twice a day and open their feed 10 times. Push costs 20 million posts × 200 followers = 4 billion feed writes a day. Pull costs 100 million feed opens × 200 lookups = 20 billion lookups a day. That is five times the work, and all of it happens while someone waits.",
+        "But the cost of a push is the number of followers, so it varies enormously between accounts. Suppose the fan-out workers can make 100,000 feed writes a second between them, and compare a post from a small account with a post from a very large one."
+      ],
+      "example": {
+        "title": "One post, pushed to every follower",
+        "lines": [
+          "500 followers: 500 feed writes. At 100,000 a second that takes 5 milliseconds.",
+          "5 million followers: 5,000,000 feed writes.",
+          "5,000,000 ÷ 100,000 = 50 seconds of the entire worker pool, for one post.",
+          "For those 50 seconds every other post waits in the queue behind it.",
+          "If that account posts 10 times a day, it alone costs 50 million feed writes a day."
+        ]
+      },
+      "table": {
+        "columns": ["Cost of one post", "500 followers", "5 million followers"],
+        "rows": [
+          ["Push: feed writes", "500", "5,000,000"],
+          ["Push: worker time", "5 milliseconds", "50 seconds"],
+          ["Pull: writes", "1", "1"],
+          ["Pull: cost at read time", "One more list for each reader to merge", "One more list for each reader to merge"]
+        ]
+      }
+    },
+    {
+      "heading": "The hybrid",
+      "paragraphs": [
+        "Real systems use both. Posts from ordinary accounts are pushed. Accounts above a follower threshold, say 100,000, are not fanned out at all. Their posts are stored once, as in the pull model.",
+        "When a user opens their feed, the feed service reads the ready-made list and merges in recent posts from the few very large accounts that user follows. A typical user follows a handful of them, so the read gains a few lookups, not hundreds. Those accounts' recent posts are requested so often that they sit in a cache.",
+        "The same thinking trims the push side. Skipping followers who have not opened the app for weeks saves most of the wasted writes. If they come back, their feed is rebuilt once by pulling."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A feed read in the hybrid model. Most of the feed was pushed earlier, and posts from the few huge accounts are pulled and merged in.",
+        "nodes": [
+          { "id": "reader", "label": "Reader", "column": 0 },
+          { "id": "feed", "label": "Feed service", "column": 1, "note": "Merges both by time" },
+          { "id": "pushed", "label": "Ready-made feed", "column": 2, "note": "Pushed, ordinary accounts" },
+          { "id": "celeb", "label": "Celebrity posts", "column": 2, "note": "Pulled, a few accounts" }
+        ],
+        "edges": [
+          { "from": "reader", "to": "feed", "label": "open feed" },
+          { "from": "feed", "to": "pushed", "label": "one lookup" },
+          { "from": "feed", "to": "celeb", "label": "a few lookups" }
+        ]
+      }
+    },
+    {
+      "heading": "What is stored in each feed",
+      "paragraphs": [
+        "A feed entry is a post ID, not the post. Text, images and like counts live once in the post store and are fetched by ID when the feed is displayed. Editing or deleting a post then changes one record, not millions of copies, and a deleted post is filtered out when the feed is read.",
+        "Feeds are capped, because few people scroll far. Twitter kept about 800 entries per user. Anything older can be rebuilt by pulling if someone does scroll that far.",
+        "The feed cache is a derived copy. If it is lost, every feed in it can be rebuilt from the post store and the follower lists."
+      ],
+      "example": {
+        "title": "Memory for the feed cache",
+        "lines": [
+          "10 million users × 800 entries = 8 billion entries.",
+          "8 billion × 8 bytes for each post ID = 64 GB.",
+          "That fits on a small cluster of cache servers.",
+          "Storing whole posts at 1 KB each would need 8 TB."
+        ]
+      }
+    },
+    {
+      "heading": "How it fails",
+      "paragraphs": [
+        "Push delivery is not instant. During a spike the queue backs up, and followers see a post seconds or minutes late, at different times from each other. That is acceptable for a feed. The author is the exception: they expect to see their own post at once, so add it to their own feed directly and do not wait for the workers.",
+        "A worker can crash halfway through a follower list. The job is retried, so some followers are written twice. Make the write safe to repeat, for example by storing the feed as a set keyed by post ID, where adding the same ID again changes nothing.",
+        "The follower list can change while a post is being fanned out, and people unfollow, block and mute afterwards. Do not try to chase every feed and remove entries. Check those rules when the feed is read."
+      ]
+    },
+    {
+      "heading": "Where else the pattern appears",
+      "paragraphs": [
+        "Notifications are a fan-out on write: one event, such as a breaking news alert, becomes one push message per subscribed device, sent by workers reading from a queue. Group chat pushes each message to every member of a small group, and very large channels switch to pull for the same reason celebrities do.",
+        "Location sharing shows how fast the numbers grow. Take a nearby-friends feature with 10 million people online, each reporting a position every 30 seconds. That is about 333,000 updates a second. If each user has 400 friends and a tenth of them are online, every update goes to 40 people: over 13 million pushes a second. The design pushes only to friends who are online, which is the same trimming idea."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "I'll fan out on write: when a user posts, workers add the post ID to each follower's feed in Redis, so reading a feed is one lookup. That breaks for accounts with millions of followers, so above a threshold I won't push. Their posts are pulled and merged in when a follower opens the feed.",
+    "mid": "You describe push and pull, say which makes reads fast and which makes writes cheap, and keep precomputed feeds in a cache.",
+    "senior": "You put numbers on the cost of a push, raise the large-account problem without being asked, and solve it with the hybrid. You run the fan-out through a queue, store IDs and not content, cap the feed and skip inactive users. You explain what happens on a partial failure, a delete and an unfollow.",
+    "mistakes": [
+      "Choosing push for everyone and never considering an account with millions of followers.",
+      "Doing the fan-out inside the author's request, so posting gets slower as the follower count grows.",
+      "Copying the full post into every feed, which multiplies storage and makes edits and deletes expensive.",
+      "Choosing pull for everyone without noticing that feeds are read far more often than posts are written."
+    ]
+  },
+  "recap": [
+    "Fan-out on write pushes each post into every follower's feed: fast reads, and a cost per follower at write time.",
+    "Fan-out on read builds the feed when it is opened: cheap writes, slow reads.",
+    "The hybrid pushes for ordinary accounts and pulls for the few with huge followings.",
+    "Feeds hold post IDs only, are capped in length, and can be rebuilt.",
+    "Run the fan-out through a queue, and make each feed write safe to repeat."
+  ]
+}

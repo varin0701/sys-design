@@ -1,4 +1,4 @@
-import { BaseEdge, getBezierPath, type EdgeProps } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, useReactFlow, type EdgeProps } from '@xyflow/react';
 import { useSim } from '../SimContext';
 
 const LOOP_SECONDS = 2.4;
@@ -26,7 +26,8 @@ export function FlowEdge({
   selected,
 }: EdgeProps) {
   const { result, edgesById } = useSim();
-  const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const { deleteElements } = useReactFlow();
+  const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
 
   const flow = edgesById.get(id);
   const rps = flow?.rps ?? 0;
@@ -63,6 +64,18 @@ export function FlowEdge({
           />
         </circle>
       ))}
+      {selected && (
+        <EdgeLabelRenderer>
+          <button
+            type="button"
+            className="edge-remove nodrag nopan"
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
+            onClick={() => void deleteElements({ edges: [{ id }] })}
+          >
+            Delete connection
+          </button>
+        </EdgeLabelRenderer>
+      )}
     </>
   );
 }

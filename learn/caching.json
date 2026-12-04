@@ -1,0 +1,199 @@
+{
+  "id": "caching",
+  "track": "patterns",
+  "group": "Serving traffic",
+  "order": 2,
+  "title": "Caching",
+  "summary": "Keep the answers you are asked for most often in memory, so most reads never reach the database.",
+  "minutes": 12,
+  "notesChapters": [1, 8],
+  "usedIn": ["url-shortener", "news-feed", "search-autocomplete", "proximity-service"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "Most systems read far more than they write. A short link is created once and followed thousands of times. A profile is edited once a month and viewed all day. Every one of those reads asks the database the same question and gets the same answer.",
+        "The database is the slowest and most expensive part of the design to scale. A lookup there costs milliseconds and a share of a limited number of connections. Reading the same value from memory costs well under a millisecond.",
+        "A cache is a store of recent answers held in memory, usually in a separate service such as Redis or Memcached. If most reads can be answered from it, the database only has to handle the few that can't."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "Without a cache, every read lands on the database. Six app servers are comfortable, but the database is asked for almost twice what it can do.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"], ["app6", "db"]
+        ],
+        "trafficRps": 3900
+      }
+    },
+    {
+      "heading": "How it works: cache-aside",
+      "paragraphs": [
+        "The usual arrangement is called cache-aside. The cache sits beside the database, and the app server decides when to use each.",
+        "On a read, the app server asks the cache first. If the value is there, that is a hit, and the request is finished. If it is not, that is a miss: the app server reads the database, returns the answer, and puts a copy in the cache so the next request for the same thing is a hit.",
+        "Writes go to the database, because that is where data must survive a restart. The cache is never the only copy of anything."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "A read under cache-aside. Steps 2 and 3 only happen on a miss.",
+        "nodes": [
+          { "id": "app", "label": "App server", "column": 0 },
+          { "id": "cache", "label": "Cache", "column": 1, "note": "In memory, about 1 ms" },
+          { "id": "db", "label": "Database", "column": 1, "note": "On disk, slower" }
+        ],
+        "edges": [
+          { "from": "app", "to": "cache", "label": "1. look up" },
+          { "from": "app", "to": "db", "label": "2. on a miss, read" },
+          { "from": "db", "to": "cache", "label": "3. store a copy" }
+        ]
+      }
+    },
+    {
+      "heading": "What it does to the numbers",
+      "paragraphs": [
+        "The share of reads the cache answers is the hit rate. It is the one number that decides how much a cache helps, so learn to reason with it.",
+        "Take 3,900 requests a second, of which 3,861 are reads and 39 are writes. With no cache the database gets all 3,900. At a 90% hit rate the cache answers 3,475 reads. The other 386 miss and go to the database, along with the 39 writes: about 425 a second, roughly a ninth of what it had before.",
+        "Notice what did not change. All 39 writes still reach the database. A cache does nothing for writes, and no hit rate will ever change that."
+      ],
+      "table": {
+        "columns": ["Hit rate", "Reads reaching the database", "Database load"],
+        "rows": [
+          ["No cache", "3,861 a second", "3,900 a second"],
+          ["50%", "1,931 a second", "1,970 a second"],
+          ["90%", "386 a second", "425 a second"],
+          ["99%", "39 a second", "77 a second"]
+        ]
+      },
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same design with a cache at a 90% hit rate. The database has gone from overloaded to mostly idle.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "cache", "type": "cache" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"], ["app6", "cache"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"], ["app6", "db"]
+        ],
+        "trafficRps": 3900,
+        "cacheHitRate": 0.9
+      }
+    },
+    {
+      "heading": "What to keep, and for how long",
+      "paragraphs": [
+        "Memory costs far more than disk, so a cache holds only part of the data. That works because access is rarely even: a small share of items gets most of the requests. A common starting estimate is that the busiest 20% of items draw 80% of the traffic.",
+        "When the cache is full, something has to go. The rule for choosing is the eviction policy. Least recently used, or LRU, removes whatever has gone longest without being read, which suits most workloads because popular items stay in.",
+        "Each entry is usually given a time to live, or TTL, after which it is dropped. A TTL limits how long a stale value can survive and clears out items nobody asks for any more."
+      ],
+      "example": {
+        "title": "Sizing a cache for a URL shortener",
+        "lines": [
+          "3,861 reads a second is about 330 million reads a day.",
+          "Suppose those reads touch 50 million different links, at about 500 bytes each.",
+          "The busiest 20% is 10 million links. 10 million × 500 bytes = 5 GB.",
+          "5 GB fits in memory on one cache server, with room to spare."
+        ]
+      }
+    },
+    {
+      "heading": "Keeping the cache honest",
+      "paragraphs": [
+        "A cached copy can fall out of step with the database. Someone updates a profile, and the cache goes on serving the old one. Deciding when a cached value is no longer good is called invalidation, and it is the hard part of caching.",
+        "There are three common answers. Let entries expire by TTL and accept that a value may be stale for that long. Delete the cache entry whenever the database row is written, so the next read fetches the new value. Or write the new value to the cache at the same moment as the database, which is called write-through.",
+        "Which one fits depends on how wrong the data may be and for how long. A view count can be a minute out of date. An account balance cannot. Say which case you are in before you choose."
+      ],
+      "points": [
+        "Expire by TTL: simplest, and stale for up to the TTL.",
+        "Delete on write: fresh after the next read, at the cost of one extra miss.",
+        "Write-through: always fresh, but every write does two things and either can fail."
+      ]
+    },
+    {
+      "heading": "How a cache fails",
+      "paragraphs": [
+        "A design that leans on a cache has taken on a new risk: the database is now sized for the load the cache lets through, not for the full load. When the cache stops helping, the database meets traffic it was never built for.",
+        "A cache that has just restarted is empty, so nearly every read is a miss until it fills. This is a cold cache. It can keep itself cold, because the overloaded database is too slow to answer the misses that would refill it.",
+        "A cache stampede is the same thing in miniature. A very popular entry expires, and thousands of requests miss in the same instant and all query the database for the same value. The fix is to let one request fetch it while the others wait for that result."
+      ],
+      "points": [
+        "Cold cache: warm it before it takes traffic, and bring traffic back gradually.",
+        "Stampede on a popular key: let one request refill the entry while the rest wait.",
+        "Many entries expiring together: add a random amount to each TTL so they spread out.",
+        "Lookups for things that don't exist: cache the \"not found\" answer too, or they all reach the database.",
+        "Cache down entirely: keep read replicas or spare database capacity so the system degrades and does not fall over."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same design just after the cache restarts, with the hit rate at 20%. The cache is running, and the database is overloaded anyway.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "app6", "type": "appServer", "label": "App Server 6" },
+          { "id": "cache", "type": "cache" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"], ["lb", "app6"],
+          ["app1", "cache"], ["app2", "cache"], ["app3", "cache"], ["app4", "cache"], ["app5", "cache"], ["app6", "cache"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"], ["app6", "db"]
+        ],
+        "trafficRps": 3900,
+        "cacheHitRate": 0.2
+      }
+    },
+    {
+      "heading": "When not to reach for one",
+      "paragraphs": [
+        "A cache earns its place when reads outnumber writes, the same items are requested repeatedly, and a slightly old answer is acceptable. If any of those is missing, think again.",
+        "Data that changes on almost every read gains nothing, because each entry is out of date before it is used. Data where every request is for something different never produces a hit. And if the database is comfortable without one, a cache only adds a component that can fail and a way for answers to be wrong."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "Reads are about 99% of the traffic and a link never changes once it is created, so I'll put a cache beside the database using cache-aside with LRU eviction. At a 90% hit rate the database sees about 400 reads a second where it would have seen 3,900.",
+    "mid": "You add a cache to the read path, explain cache-aside, and can say what a hit, a miss and the hit rate are.",
+    "senior": "You justify the cache with the read-to-write ratio and put a number on what it saves. You say how entries are invalidated and what staleness the product can accept. Then, without being asked, you cover how it fails: a cold start, a stampede, and what the database does when the cache is gone.",
+    "mistakes": [
+      "Adding a cache because designs usually have one, without a number that shows it is needed.",
+      "Saying a cache speeds up writes. Every write still goes to the database.",
+      "Treating the cache as if it were always warm, and sizing the database for the load that gets past it.",
+      "Never mentioning how a cached value is refreshed when the data underneath it changes."
+    ]
+  },
+  "recap": [
+    "A cache cuts read load by its hit rate, and does nothing for writes.",
+    "Cache-aside: look in the cache, on a miss read the database and store a copy.",
+    "Memory is limited, so evict with LRU and expire with a TTL.",
+    "Invalidation is the hard part: decide how stale the data is allowed to be.",
+    "Plan for the cache being cold or gone. The hit rate is what protects the database, not the cache's presence."
+  ]
+}

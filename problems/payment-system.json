@@ -1,0 +1,135 @@
+{
+  "id": "payment-system",
+  "title": "Design a Payment System",
+  "summary": "The payment backend of an e-commerce site: it collects money from buyers through a payment provider, records every movement and pays sellers out.",
+  "notesChapter": 26,
+  "scale": {
+    "readWriteRatio": 1,
+    "designTrafficRps": 12,
+    "given": [
+      "1 million payments a day.",
+      "Cards are processed by a third-party payment service provider, and card numbers are never stored.",
+      "One currency.",
+      "Every payment writes two ledger entries: a debit and a credit.",
+      "Failed calls are retried up to 5 times, waiting 1 second at first and doubling each time."
+    ],
+    "notes": [
+      "1,000,000 ÷ 86,400 ≈ 11.6 payments/s, often rounded to 10. Throughput is not the hard part; correctness is.",
+      "2 ledger entries × 1 million payments × 365 days = 730 million ledger entries a year.",
+      "Five retries with doubling waits: 1 + 2 + 4 + 8 + 16 = 31 seconds before giving up."
+    ]
+  },
+  "practice": {
+    "prompt": "Design the payment system behind an e-commerce site.",
+    "difficulty": "Advanced",
+    "topics": ["Idempotency", "Reconciliation", "Double-entry ledger"],
+    "clarify": [
+      { "ask": "What kind of payment system is this?", "answer": "The payment backend for an e-commerce site like Amazon. It handles everything to do with moving money." },
+      { "ask": "Which payment methods and currencies?", "answer": "Credit cards only for this session, and a single currency, although the site is global." },
+      { "ask": "Do we process and store card details ourselves?", "answer": "No. A third-party payment service provider such as Stripe processes the cards, and for compliance we never store card numbers." },
+      { "ask": "How many payments a day?", "answer": "1 million." },
+      { "ask": "Do we also pay sellers out?", "answer": "Yes. The pay-out flow is in scope." },
+      { "ask": "How is money recorded?", "answer": "In a double-entry ledger: every payment writes two entries, a debit on one account and a credit on another." },
+      { "ask": "How should failed calls be retried?", "answer": "With exponential backoff: wait 1 second, double the wait each time, and give up after 5 retries." },
+      { "ask": "Is there anything else I should watch for?", "answer": "Reconciliation. You must be able to find and fix inconsistencies between our own services and with the external provider." }
+    ],
+    "functional": [
+      { "text": "Pay-in: collect money from a buyer on behalf of sellers when an order is placed.", "keywords": ["pay-in", "pay in", "payin", "charge", "collect", "accept payment", "receive money", "checkout"] },
+      { "text": "Pay-out: send sellers the money they are owed.", "keywords": ["pay-out", "pay out", "payout", "disburse", "pay sellers", "pay merchants", "pay the seller", "withdraw"] },
+      { "text": "Record every movement of money in a ledger.", "keywords": ["ledger", "record", "bookkeep", "double-entry", "double entry", "audit"], "must": false },
+      { "text": "Let a client check the status of a payment.", "keywords": ["status", "pending", "track", "query"], "must": false },
+      { "text": "Cards are handled by a third-party payment provider, and card numbers are never stored.", "keywords": ["psp", "stripe", "third-party", "third party", "provider", "processor", "braintree", "paypal"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Reliable and fault tolerant: a failed payment is handled carefully, never dropped.", "keywords": ["reliab", "fault", "failed payment", "failure", "resilien", "retry"] },
+      { "text": "No customer is charged twice: each payment takes effect exactly once.", "keywords": ["twice", "double charg", "double-charg", "double pay", "exactly once", "exactly-once", "idempot", "duplicate"] },
+      { "text": "Consistent: our records agree with each other and with the provider, and reconciliation proves it.", "keywords": ["consisten", "reconcil", "correct", "accura", "integrity"] },
+      { "text": "Secure and compliant: encrypted traffic, and no card data on our servers.", "keywords": ["secur", "pci", "encrypt", "complian", "https", "fraud"], "must": false },
+      { "text": "Throughput is low, about 12 payments a second, so it is not the main concern.", "keywords": ["throughput", "tps", "low volume", "per second", "not the focus", "not a concern"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "The system handles 1 million payments a day. About how many per second?",
+        "unit": "payments/s",
+        "min": 10,
+        "max": 13,
+        "hint": "Divide by 86,400 seconds in a day (or by 100,000 for a quick answer).",
+        "working": "1,000,000 ÷ 86,400 ≈ 11.6 payments per second, often rounded to 10. Any database can do this, so the interview is about correctness, not speed."
+      },
+      {
+        "kind": "number",
+        "prompt": "Double-entry bookkeeping writes 2 ledger entries for each payment. At 1 million payments a day, about how many ledger entries are written in a year?",
+        "unit": "million entries",
+        "min": 620,
+        "max": 840,
+        "hint": "2 million entries a day, times 365 days.",
+        "working": "1,000,000 × 2 = 2 million entries a day. 2,000,000 × 365 = 730 million entries a year."
+      },
+      {
+        "kind": "number",
+        "prompt": "A failed call is retried 5 times with exponential backoff: the first wait is 1 second and each wait is double the one before. How many seconds of waiting in total before giving up?",
+        "unit": "seconds",
+        "min": 27,
+        "max": 35,
+        "hint": "Add up the five waits: 1, 2, 4 and so on.",
+        "working": "1 + 2 + 4 + 8 + 16 = 31 seconds. After that the payment goes to a dead-letter queue for someone to look at."
+      }
+    ],
+    "api": [
+      { "text": "POST /v1/payments starts a payment: buyer details, a checkout ID and a list of payment orders, each with a seller account, an amount and a currency.", "keywords": ["post", "create payment", "create a payment", "submit payment", "start a payment", "starts a payment"] },
+      { "text": "Each payment order carries a unique ID that acts as the idempotency key, so a repeated request is not charged again.", "keywords": ["idempot", "unique id", "payment_order_id", "dedup", "de-dup", "uuid", "nonce"] },
+      { "text": "GET /v1/payments/{id} returns the status of a payment.", "keywords": ["get", "status", "poll"], "must": false },
+      { "text": "Amounts are sent as strings, not floating-point numbers, so no precision is lost.", "keywords": ["string", "float", "decimal", "precision", "cents", "integer"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A payment service that accepts the payment event, stores it, runs a risk check and coordinates the rest.", "keywords": ["payment service", "payment api", "orchestrat", "coordinat", "risk"], "why": "One component owns the lifecycle and the status of every payment." },
+        { "text": "A payment executor that sends each payment order to the external payment service provider.", "keywords": ["executor", "psp", "stripe", "payment service provider", "payment provider", "processor", "braintree", "paypal"], "why": "The provider and the card schemes move the money, and the provider's hosted payment page keeps card numbers off our servers." },
+        { "text": "A double-entry ledger that records every movement as a debit and a matching credit.", "keywords": ["ledger", "double-entry", "double entry", "debit", "bookkeep"], "why": "Entries that must sum to zero give an audit trail for every cent." },
+        { "text": "A wallet service that keeps each seller's balance.", "keywords": ["wallet", "balance", "owed"], "must": false, "why": "Pay-outs need to know how much each seller is owed." },
+        { "text": "A relational database with ACID transactions for payment events and payment orders.", "keywords": ["relational", "acid", "sql", "postgres", "mysql", "rdbms"], "must": false, "why": "At this volume strong consistency matters far more than raw speed." },
+        { "text": "A nightly reconciliation job that compares our ledger with the provider's settlement file.", "keywords": ["reconcil", "settlement", "nightly"], "must": false, "why": "It finds the errors that slip past every other safeguard." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Buyers double-click, networks time out and failed calls are sent again. How do you make sure a customer is never charged twice?",
+        "points": [
+          { "text": "Retries give at-least-once delivery, with exponential backoff between attempts.", "keywords": ["retry", "retries", "at-least-once", "at least once", "backoff", "back-off", "back off"] },
+          { "text": "Every payment order has an idempotency key, a unique ID that is sent with the first request and with each repeat of it.", "keywords": ["idempot", "unique id", "uuid", "nonce", "dedup", "de-dup", "same key", "same id"] },
+          { "text": "The key is a unique column in the database: a second insert fails, and the server returns the earlier result instead of paying again.", "keywords": ["unique constraint", "unique key", "unique column", "unique index", "primary key", "insert", "already exists", "constraint"] },
+          { "text": "The provider is given the key too, and refuses to process it twice.", "keywords": ["provider", "psp", "stripe", "forward", "pass the key"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A payment touches the provider, the ledger and the wallet, and any call between them can fail. How do you keep them consistent, and how do you find out when they are not?",
+        "points": [
+          { "text": "Each payment order has a saved status (not started, executing, success or failed), plus flags for whether the ledger and the wallet have been updated.", "keywords": ["status", "state machine", "payment state", "executing", "flag"] },
+          { "text": "The provider reports the final result asynchronously through a webhook, or we poll for it, and the buyer sees the payment as pending until then.", "keywords": ["webhook", "callback", "poll", "async", "pending"] },
+          { "text": "Reconciliation: every night the provider's settlement file is compared with our ledger, and the ledger with the wallet.", "keywords": ["reconcil", "settlement", "compare", "nightly", "every night"] },
+          { "text": "Mismatches with a known cause are corrected automatically, and the rest go to the finance team.", "keywords": ["mismatch", "manual", "finance", "investigat", "discrepan"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The payment provider times out on a charge, and you do not know whether the money moved. What happens?",
+        "points": [
+          { "text": "Retry with the same idempotency key, so the provider charges at most once however many times we ask.", "keywords": ["idempot", "same key", "same id", "nonce", "retry+same", "dedup"] },
+          { "text": "The payment stays in an executing or pending state until a webhook or a status query settles it; it is not marked failed on a guess.", "keywords": ["pending", "executing", "webhook", "poll", "status", "unknown"] },
+          { "text": "If no answer ever comes, the nightly reconciliation against the settlement file shows what really happened.", "keywords": ["reconcil", "settlement", "nightly"], "must": false }
+        ]
+      },
+      {
+        "prompt": "The provider has taken the money, but the ledger service is down. What happens?",
+        "points": [
+          { "text": "The payment order's saved state shows that the ledger is not yet updated, so the update goes on a retry queue and is tried again.", "keywords": ["retry", "retries", "tried again", "try again", "ledger_updated", "flag"] },
+          { "text": "The provider is not called again, so the buyer is not charged twice.", "keywords": ["twice", "not called again", "idempot", "charged again", "double charg", "double-charg", "only the ledger"] },
+          { "text": "After repeated failures the message goes to a dead-letter queue, an alert fires and someone investigates.", "keywords": ["dead-letter", "dead letter", "dlq", "alert", "investigat", "manual"], "must": false }
+        ]
+      }
+    ]
+  }
+}

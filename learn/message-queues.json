@@ -1,0 +1,200 @@
+{
+  "id": "message-queues",
+  "track": "patterns",
+  "group": "Working asynchronously",
+  "order": 17,
+  "title": "Message queues and asynchronous work",
+  "summary": "Hand slow or bursty work to a queue so the request can finish now and the work can be done when there is capacity.",
+  "minutes": 14,
+  "notesChapters": [1, 10, 19],
+  "usedIn": ["notification-system", "distributed-message-queue", "youtube", "news-feed", "ad-click-aggregation"],
+  "sections": [
+    {
+      "heading": "The problem it solves",
+      "paragraphs": [
+        "In a direct, or synchronous, call the caller waits while the work is done. When a customer places an order, the order service might charge the card, send an email, update stock and notify the warehouse before it replies. The customer waits for all of it. If the email provider is down, the order fails. If orders arrive in a burst, every one of those systems is hit by the burst at once.",
+        "A message queue is a durable buffer between the service that creates work and the service that does it. The producer writes a message, a small record describing the work, and moves on. A consumer, often called a worker, takes messages from the queue and processes them at its own pace. RabbitMQ, Amazon SQS and Apache Kafka are common examples."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "The order service replies to the customer as soon as the message is stored. Workers send the emails afterwards, and more workers can be added without touching the producer.",
+        "nodes": [
+          { "id": "producer", "label": "Order service", "column": 0, "note": "Producer" },
+          { "id": "queue", "label": "Message queue", "column": 1, "note": "Holds work until taken" },
+          { "id": "w1", "label": "Worker 1", "column": 2, "note": "Consumer" },
+          { "id": "w2", "label": "Worker 2", "column": 2, "note": "Consumer" },
+          { "id": "email", "label": "Email provider", "column": 3 }
+        ],
+        "edges": [
+          { "from": "producer", "to": "queue", "label": "1. publish" },
+          { "from": "queue", "to": "w1", "label": "2. deliver" },
+          { "from": "queue", "to": "w2" },
+          { "from": "w1", "to": "email", "label": "3. send" },
+          { "from": "w2", "to": "email" }
+        ]
+      }
+    },
+    {
+      "heading": "What decoupling buys",
+      "paragraphs": [
+        "The producer and the consumer no longer have to be healthy at the same moment. If the workers are down for ten minutes, messages wait in the queue and are processed when the workers return. The producer only needs the queue to be up.",
+        "They no longer have to run at the same speed either. Each side scales on its own: more workers when the queue grows, fewer when it is empty. And slow work, such as encoding a video or calling an outside service, moves out of the request, so the user gets an answer in milliseconds."
+      ]
+    },
+    {
+      "heading": "A burst without a queue",
+      "paragraphs": [
+        "Take a service where half the requests are writes. On a normal day it handles 1,000 requests a second, and a database that can do 2,000 is comfortable. Then a burst triples the traffic to 3,000 a second: 1,500 reads and 1,500 writes, all aimed at the database.",
+        "The database serves 2,000 and the remaining 1,000 fail. A failed write is a lost order or a lost event, and the user sees an error."
+      ],
+      "figure": {
+        "kind": "simulation",
+        "caption": "A burst of 3,000 requests a second with no queue. Reads and writes together ask the database for one and a half times what it can do, and a third of all requests fail.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"]
+        ],
+        "trafficRps": 3000,
+        "readWriteRatio": 1
+      }
+    },
+    {
+      "heading": "The same burst with a queue",
+      "paragraphs": [
+        "Now put a queue in front of the writes. The app servers hand each write to the queue, which accepts it at once. Queued writes are then applied only as fast as the database can safely absorb them, which here means holding it at 80% of capacity, or 1,600 a second. Reads use 1,500 of that, so 100 writes a second go through and the other 1,400 wait.",
+        "Nothing fails, but the queue did not add capacity. It moved work from a moment with no room to a moment with some. If writes outpace the database for hours, not seconds, the backlog grows without limit and every message is later than the one before.",
+        "So watch two numbers: the depth of the queue and the age of its oldest message. Add consumers when they rise. When that is not enough, apply backpressure, which means making producers slow down: cap the queue's size, and refuse or delay new work when it is full. Refusing work early is better than accepting work that will finish hours late."
+      ],
+      "example": {
+        "title": "A 60-second burst, and what it leaves behind",
+        "lines": [
+          "During the burst 1,500 writes a second arrive and 100 a second reach the database. The backlog grows by 1,400 a second.",
+          "After 60 seconds: 1,400 × 60 = 84,000 writes waiting.",
+          "Traffic returns to 1,000 a second: 500 reads and 500 writes.",
+          "The database is held to 1,600 a second. Reads take 500, leaving 1,100 for writes.",
+          "New writes use 500 of that, so 600 a second is left for the backlog.",
+          "84,000 ÷ 600 = 140 seconds. The queue is empty 2 minutes 20 seconds after the burst ends."
+        ]
+      },
+      "figure": {
+        "kind": "simulation",
+        "caption": "The same burst with a queue in front of the writes. Nothing fails. The database is held at 80%, and the queue's backlog grows by 1,400 writes a second.",
+        "nodes": [
+          { "id": "client", "type": "client" },
+          { "id": "lb", "type": "loadBalancer" },
+          { "id": "app1", "type": "appServer", "label": "App Server 1" },
+          { "id": "app2", "type": "appServer", "label": "App Server 2" },
+          { "id": "app3", "type": "appServer", "label": "App Server 3" },
+          { "id": "app4", "type": "appServer", "label": "App Server 4" },
+          { "id": "app5", "type": "appServer", "label": "App Server 5" },
+          { "id": "queue", "type": "queue" },
+          { "id": "db", "type": "database" }
+        ],
+        "edges": [
+          ["client", "lb"],
+          ["lb", "app1"], ["lb", "app2"], ["lb", "app3"], ["lb", "app4"], ["lb", "app5"],
+          ["app1", "queue"], ["app2", "queue"], ["app3", "queue"], ["app4", "queue"], ["app5", "queue"],
+          ["app1", "db"], ["app2", "db"], ["app3", "db"], ["app4", "db"], ["app5", "db"],
+          ["queue", "db"]
+        ],
+        "trafficRps": 3000,
+        "readWriteRatio": 1
+      }
+    },
+    {
+      "heading": "Delivery guarantees",
+      "paragraphs": [
+        "A consumer tells the queue it has finished a message by sending an acknowledgement, or ack. Only then does the queue delete the message. What matters is the order of two steps, doing the work and sending the ack, because a consumer can crash between them.",
+        "If the consumer acks first and then crashes, the message is gone and the work was never done. This is at-most-once delivery. If it does the work first and crashes before the ack, the queue delivers the message again and the work is done twice. This is at-least-once delivery. It is the default nearly everywhere, because losing work is usually worse than repeating it.",
+        "At-least-once puts a duty on the consumer: processing a message twice must have the same effect as processing it once. That property is called idempotency, and the lesson on retries covers how to build it."
+      ],
+      "table": {
+        "columns": ["Guarantee", "Can lose a message", "Can repeat a message", "Fits"],
+        "rows": [
+          ["At-most-once", "Yes", "No", "Metrics and logs, where a gap is acceptable"],
+          ["At-least-once", "No", "Yes", "Most work, with consumers that tolerate repeats"],
+          ["Exactly-once", "No", "Not in effect", "Payments. Built from at-least-once plus removing duplicates"]
+        ]
+      }
+    },
+    {
+      "heading": "Ordering and partitions",
+      "paragraphs": [
+        "One queue read by one consumer keeps messages in order, but one consumer is a limit on throughput. Add consumers and messages finish out of order, because a later message can be picked up by a faster worker.",
+        "Kafka's answer is to split a stream of messages, called a topic, into partitions. Each partition is an ordered log, read by one consumer from a group of them. The producer gives every message a key, such as a user ID, and a hash of the key chooses the partition. All messages for one user land in one partition and stay in order. There is no order between partitions.",
+        "That gives order where it matters and parallel work everywhere else. The limits: a group gains nothing from having more consumers than partitions, and one very busy key makes one partition hot."
+      ],
+      "figure": {
+        "kind": "diagram",
+        "caption": "Messages with the same key always go to the same partition, so each user's messages stay in order. Each partition is read by exactly one consumer in the group.",
+        "nodes": [
+          { "id": "producer", "label": "Producer", "column": 0, "note": "Hash of user ID picks one" },
+          { "id": "p0", "label": "Partition 0", "column": 1, "note": "Users A and D, in order" },
+          { "id": "p1", "label": "Partition 1", "column": 1, "note": "Users B and E, in order" },
+          { "id": "p2", "label": "Partition 2", "column": 1, "note": "Users C and F, in order" },
+          { "id": "c1", "label": "Consumer 1", "column": 2, "note": "Reads partition 0" },
+          { "id": "c2", "label": "Consumer 2", "column": 2, "note": "Reads partitions 1 and 2" }
+        ],
+        "edges": [
+          { "from": "producer", "to": "p0" },
+          { "from": "producer", "to": "p1" },
+          { "from": "producer", "to": "p2" },
+          { "from": "p0", "to": "c1" },
+          { "from": "p1", "to": "c2" },
+          { "from": "p2", "to": "c2" }
+        ]
+      }
+    },
+    {
+      "heading": "Retries and dead-letter queues",
+      "paragraphs": [
+        "When a consumer fails to process a message, the queue delivers it again after a delay. Most failures are temporary, such as a timeout from a busy service, and a retry succeeds.",
+        "Some messages can never succeed: the data is malformed, or the consumer has a bug. This is a poison message. Retried for ever, it wastes workers, and in an ordered partition it blocks every message behind it.",
+        "The fix is a retry limit. After, say, five failed attempts the message is moved to a dead-letter queue, a separate queue that holds failures for a person to inspect, fix and replay. Put an alert on its size. An unwatched dead-letter queue is a place where work is lost quietly."
+      ]
+    },
+    {
+      "heading": "What the user sees",
+      "paragraphs": [
+        "With a queue, the response comes back before the work is done, and the design has to be honest about that. The API replies with 202 Accepted and a job ID, not with the finished result. The client then asks for the job's status every few seconds, or is told when it completes through a push notification, a webhook or an open WebSocket connection.",
+        "The interface shows a pending state, such as \"Your video is processing\". Take care with reads that follow a write. A user who places an order and then opens their order list expects to see it, even if no worker has run yet, so record the request itself before replying."
+      ]
+    },
+    {
+      "heading": "When a queue is the wrong tool",
+      "paragraphs": [
+        "Do not use a queue when the caller needs the result in order to continue. A login check, a balance check before a purchase and a page read all need an answer now. A queue is also the wrong fix for a consumer that is too slow all the time. That needs capacity, not a buffer.",
+        "A queue has costs of its own: another component to run and monitor, duplicates to handle, results that arrive later, and failures that are harder to trace because cause and effect sit in different services at different times. Use one when the work is slow, bursty, or able to fail and be retried without the user waiting."
+      ]
+    }
+  ],
+  "interview": {
+    "say": "The user doesn't need the email sent before they get a response, so I'll publish a message to a queue and let workers send it. That keeps the request fast, and a burst becomes a backlog instead of errors. Delivery is at-least-once, so the workers are idempotent, and a message that fails five times goes to a dead-letter queue.",
+    "mid": "You use a queue to move slow work out of the request, name producers and consumers, and explain that it absorbs bursts and lets each side scale separately.",
+    "senior": "You state the delivery guarantee and what it requires of consumers. You say how order is kept with a partition key, how the backlog is watched and what happens when it keeps growing, where failed messages go, and what the user sees while work is pending. You also say when you would not use a queue.",
+    "mistakes": [
+      "Adding a queue to fix a consumer that is permanently too slow, so the backlog grows without limit.",
+      "Assuming each message is delivered exactly once, and writing consumers that break on a duplicate.",
+      "Assuming messages are processed in order when several consumers share a queue.",
+      "Putting work the user is waiting for behind a queue without saying how they learn the result."
+    ]
+  },
+  "recap": [
+    "A queue lets a producer hand off work and reply, while consumers process it at their own pace.",
+    "It turns a burst into a backlog, which only helps if consumers can catch up afterwards.",
+    "Delivery is normally at-least-once, so consumers must cope with seeing a message twice.",
+    "Order is kept only within a partition, which is chosen by a key.",
+    "Limit retries, send failures to a dead-letter queue, and tell the user the work is pending."
+  ]
+}

@@ -1,0 +1,134 @@
+{
+  "id": "proximity-service",
+  "title": "Design a Proximity Service",
+  "summary": "The nearby search behind apps like Yelp or Google Maps: given a location and a radius, it returns the businesses close by.",
+  "notesChapter": 16,
+  "scale": {
+    "readWriteRatio": 100,
+    "designTrafficRps": 5800,
+    "given": [
+      "100 million daily active users.",
+      "Each makes about 5 nearby searches a day.",
+      "200 million businesses, each with an 8-byte ID.",
+      "Search radius options are 0.5 km, 1 km, 2 km, 5 km and 20 km.",
+      "Business changes take effect the next day."
+    ],
+    "notes": [
+      "100 million × 5 = 500 million searches a day ÷ 86,400 ≈ 5,800 searches/s (5,000 if you round a day to 100,000 seconds).",
+      "Each search reads 9 geohash cells, so 5,800 × 9 ≈ 52,000 cell lookups/s against the index.",
+      "200 million IDs × 8 bytes = 1.6 GB per geohash length; kept at 3 lengths that is about 4.8 GB, small enough for one server's memory."
+    ]
+  },
+  "practice": {
+    "prompt": "Design a proximity service that finds nearby businesses, as in Yelp or Google Maps.",
+    "difficulty": "Advanced",
+    "topics": ["Geospatial index", "Geohash", "Read replicas", "Caching"],
+    "clarify": [
+      { "ask": "Can the user choose the search radius?", "answer": "Yes, from 0.5 km, 1 km, 2 km, 5 km and 20 km." },
+      { "ask": "If there are too few businesses in the radius, do we widen the search?", "answer": "Keep to the chosen radius for now. We can talk about widening it later." },
+      { "ask": "Can business owners change their listings?", "answer": "Yes, they can add, update or delete a business. Changes do not need to show up straight away; the next day is fine." },
+      { "ask": "Do results update as the user moves?", "answer": "No. The user refreshes the page to search again." },
+      { "ask": "How many users and businesses?", "answer": "100 million daily active users and 200 million businesses. A business ID is 8 bytes." },
+      { "ask": "How often does a user search?", "answer": "About 5 nearby searches a day." },
+      { "ask": "Can a user open a business to see more?", "answer": "Yes, there is a detail page for each business." },
+      { "ask": "Are there privacy rules for location data?", "answer": "Yes. Location is sensitive, so we follow laws such as GDPR and CCPA." }
+    ],
+    "functional": [
+      { "text": "Return the businesses within a chosen radius of the user's latitude and longitude.", "keywords": ["nearby", "near", "radius", "within", "closest", "search"] },
+      { "text": "Business owners can add, update or delete a business, and the change shows by the next day.", "keywords": ["update", "delete", "owner", "crud", "manage", "add a business", "add business", "create"] },
+      { "text": "A customer can open the detail page of a business.", "keywords": ["detail", "view", "info", "page", "profile"] },
+      { "text": "Results are sorted by distance from the user.", "keywords": ["sort", "rank", "distance", "order"], "must": false },
+      { "text": "Results do not refresh by themselves as the user moves.", "keywords": ["refresh", "moves", "moving", "not real-time", "not real time"], "must": false }
+    ],
+    "nonFunctional": [
+      { "text": "Low latency: nearby results come back quickly.", "keywords": ["latency", "fast", "quick", "ms", "millisecond", "respons"] },
+      { "text": "Highly available, and able to absorb peak-hour spikes in busy areas.", "keywords": ["availab", "uptime", "fault", "spike", "peak"] },
+      { "text": "Location data is private: follow laws such as GDPR and CCPA.", "keywords": ["privacy", "private", "gdpr", "ccpa", "data protection", "complian", "regulat"] },
+      { "text": "Read-heavy scale: 100 million daily users searching 200 million businesses.", "keywords": ["scal", "read-heavy", "read heavy", "100 million", "200 million", "100m", "200m"], "must": false },
+      { "text": "Slightly stale results are fine, because a business change may take a day to appear.", "keywords": ["stale", "eventual", "consisten", "next day", "a day to appear"], "must": false }
+    ],
+    "estimates": [
+      {
+        "kind": "number",
+        "prompt": "100 million users each make 5 searches a day. About how many searches per second?",
+        "unit": "searches/s",
+        "min": 4900,
+        "max": 6700,
+        "hint": "500 million searches a day, divided by 86,400 seconds (or by 100,000 for a quick answer).",
+        "working": "100,000,000 × 5 = 500 million a day. 500,000,000 ÷ 86,400 ≈ 5,800 searches per second. Rounding a day to 100,000 seconds gives 5,000, which is close enough."
+      },
+      {
+        "kind": "number",
+        "prompt": "Each search reads the user's geohash cell and its 8 neighbours. At about 5,800 searches a second, about how many cell lookups per second reach the index?",
+        "unit": "lookups/s",
+        "min": 44000,
+        "max": 60000,
+        "hint": "One cell plus 8 neighbours is 9 lookups per search.",
+        "working": "5,800 × 9 ≈ 52,000 cell lookups per second. That is why the cell lists are kept in an in-memory cache."
+      },
+      {
+        "kind": "number",
+        "prompt": "The index lists the 8-byte ID of each of 200 million businesses under its geohash, and is kept at 3 geohash lengths to cover the radius options. About how many gigabytes of IDs?",
+        "unit": "GB",
+        "min": 4.1,
+        "max": 5.5,
+        "hint": "200 million × 8 bytes is 1.6 GB for one length. Multiply by 3.",
+        "working": "200,000,000 × 8 bytes = 1.6 billion bytes = 1.6 GB for one geohash length. 1.6 GB × 3 = 4.8 GB, which fits in memory on one server."
+      }
+    ],
+    "api": [
+      { "text": "GET /v1/search/nearby takes latitude, longitude and an optional radius, and returns a list of businesses.", "keywords": ["nearby", "latitude", "longitude", "radius", "lat="] },
+      { "text": "Business endpoints: GET, POST, PUT and DELETE on /v1/businesses/{id}.", "keywords": ["businesses", "post", "put", "delete", "crud"] },
+      { "text": "Search results are paginated and carry only what a list needs; the detail page is a second call.", "keywords": ["pag", "cursor", "limit", "offset", "second call"], "must": false }
+    ],
+    "design": {
+      "mode": "written",
+      "reference": [
+        { "text": "A location-based service (LBS): stateless, read-only servers that answer nearby searches.", "keywords": ["location-based service", "location based service", "lbs", "location service", "search service", "stateless", "read-only"], "why": "Search is the busy path and it never writes, so it scales by adding servers." },
+        { "text": "A business service that takes owners' changes and serves the detail pages.", "keywords": ["business service", "business api", "write service", "crud service"], "why": "Changes are rare and details are read by ID, so this is sized separately from search." },
+        { "text": "A database cluster with one primary for writes and read replicas, holding the business table and the geospatial index table.", "keywords": ["replica", "primary", "master", "mysql", "relational", "postgres"], "why": "Reads far outnumber writes, and replica lag does no harm because changes need not show until the next day." },
+        { "text": "A geospatial index, such as geohash, that maps a grid cell to the IDs of the businesses in it.", "keywords": ["geohash", "quadtree", "geospatial", "spatial index", "geo index", "s2", "grid"], "why": "An ordinary index sorts on one dimension only, so a query on both latitude and longitude ends up scanning far too many rows." },
+        { "text": "Redis caches: geohash to business IDs, and business ID to business details.", "keywords": ["redis", "cache", "memcache"], "must": false, "why": "The data changes little and is read constantly, so most searches never touch the database." },
+        { "text": "A load balancer routes requests by path, and the whole stack runs in several regions.", "keywords": ["load balancer", "region", "availability zone"], "must": false, "why": "Users are served from close by, and privacy law can require data to stay in its own region." }
+      ]
+    },
+    "deepDive": [
+      {
+        "prompt": "Why is a plain query on latitude and longitude too slow, and how do you index businesses by location? Compare two ways.",
+        "points": [
+          { "text": "A database index works in one dimension, so the query has to intersect two large ranges; the fix is to map two dimensions onto one.", "keywords": ["one dimension", "one-dimension", "1d", "two dimension", "two-dimension", "2d", "intersect", "scan"] },
+          { "text": "Geohash: divide the world into a grid again and again, and name each cell with a string; nearby places usually share a prefix, and the string length is chosen from the radius.", "keywords": ["geohash", "prefix", "grid"] },
+          { "text": "Quadtree: split a cell into four until each holds at most about 100 businesses, so cells are small in cities and large in the countryside; it lives in memory and can answer k-nearest queries.", "keywords": ["quadtree", "quad tree", "quad-tree", "k-nearest", "knn", "densit"] },
+          { "text": "The trade-off: geohash is simple and easy to update but its cell size is fixed; a quadtree adapts to density but is harder to update and takes minutes to build.", "keywords": ["trade", "fixed", "adapt", "easy to update", "easier to update", "rebuild", "simple"], "must": false }
+        ]
+      },
+      {
+        "prompt": "A user stands at the edge of a geohash cell, and a restaurant 50 metres away is in the next cell. How does the search still find it, and what if a search finds too few results?",
+        "points": [
+          { "text": "Two close points can fall in different cells, even with no shared prefix, so searching one cell misses them.", "keywords": ["boundary", "edge", "border", "different cell", "shared prefix", "common prefix"] },
+          { "text": "Fetch the user's cell and its 8 neighbours, then filter and sort by real distance.", "keywords": ["neighbo", "8 neighbo", "eight", "9 cells", "nine cells", "surrounding", "adjacent"] },
+          { "text": "If too few results come back, drop the last character of the geohash to search a larger cell.", "keywords": ["last character", "last digit", "drop the last", "remove the last", "shorter", "larger cell", "bigger cell", "coarser"] },
+          { "text": "The cell lookups run in parallel against the cache.", "keywords": ["parallel", "concurren", "at the same time"], "must": false }
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "prompt": "The Redis servers holding the geohash cache become unreachable. What happens to searches?",
+        "points": [
+          { "text": "The LBS falls back to the geospatial index table on the database read replicas, so searches still work but are slower.", "keywords": ["falls back", "fall back", "fallback", "database", "db", "replica", "index table"] },
+          { "text": "The cache is itself replicated, in each region, so losing one node should not empty it.", "keywords": ["replicat", "redundan", "sentinel", "redis cluster", "standby", "other region", "each region"] },
+          { "text": "The cache is refilled from the database, which is cheap because the whole index is only a few gigabytes.", "keywords": ["refill", "rebuild", "warm", "reload", "repopulat", "few gigabytes", "few gb"] }
+        ]
+      },
+      {
+        "prompt": "On a Friday evening, searches in one city centre jump to many times the usual rate. What keeps the service up?",
+        "points": [
+          { "text": "The LBS is stateless, so more servers are added behind the load balancer.", "keywords": ["stateless", "auto-scal", "autoscal", "more servers", "add servers", "scale out", "horizontal"] },
+          { "text": "Everyone in the same area reads the same few geohash cells, so the cache absorbs most of the load.", "keywords": ["cache", "redis", "same cell", "same few", "same geohash"] },
+          { "text": "Read replicas take whatever reaches the database, and nothing on the search path writes.", "keywords": ["replica", "read-only", "read only"], "must": false }
+        ]
+      }
+    ]
+  }
+}

@@ -30,16 +30,19 @@ import {
   evaluateChecks,
   setupToApply,
   taskNowDone,
+  type Check,
   type Lesson,
   type LessonProgress,
   type QuestionState,
   type StepProgress,
 } from './lesson';
-import type { FailureDrill, Mode, Problem } from './types';
+import type { ReferencePoint } from './practiceEngine';
+import type { FailureDrill, Problem } from './types';
 import { componentsConfig } from './data';
 import { isRecord, load, save } from './storage';
 import { SimProvider, type SimContextValue } from './SimContext';
 import { ComponentNode, type ComponentNodeType } from './components/ComponentNode';
+import { DesignPanel } from './components/DesignPanel';
 import { FlowEdge } from './components/FlowEdge';
 import { LessonPanel } from './components/LessonPanel';
 import { Palette, PALETTE_DRAG_TYPE } from './components/Palette';
@@ -58,7 +61,7 @@ const DEFAULT_HIT_RATE = 0.9;
 const NODE_WIDTH = 184;
 const NODE_HEIGHT = 96;
 const DEFAULT_HINT =
-  'Drag from the dot on a component\'s right edge to another component to connect them. Select something and press Delete to remove it.';
+  'Drag from the dot on a component\'s right edge to another component to connect them. Tap a component or connection to select it, then use its delete button.';
 const NO_STEP_PROGRESS: StepProgress = {};
 
 // ---- Building nodes and edges ---------------------------------------------
@@ -100,9 +103,9 @@ function starterCanvas(problem: Problem): CanvasState {
 
 // ---- Remembering the canvas and lesson between visits ----------------------
 
-function loadCanvas(problem: Problem): CanvasState {
-  const fresh = starterCanvas(problem);
-  const saved = load(`canvas:${problem.id}`);
+function loadCanvas(problem: Problem, storageKey: string, startEmpty: boolean): CanvasState {
+  const fresh = startEmpty ? { ...starterCanvas(problem), nodes: [], edges: [] } : starterCanvas(problem);
+  const saved = load(storageKey);
   if (!isRecord(saved) || !Array.isArray(saved.nodes) || !Array.isArray(saved.edges)) return fresh;
 
   const nodes: ComponentNodeType[] = [];
@@ -132,8 +135,8 @@ function loadCanvas(problem: Problem): CanvasState {
   };
 }
 
-function saveCanvas(problemId: string, canvas: CanvasState): void {
-  save(`canvas:${problemId}`, {
+function saveCanvas(storageKey: string, canvas: CanvasState): void {
+  save(storageKey, {
     nodes: canvas.nodes.map((n) => ({
       id: n.id,
       kind: n.data.kind,
@@ -164,18 +167,40 @@ interface DrillSnapshot {
   killed: string[];
 }
 
+/** The design stage of a practice session. */
+export interface DesignTask {
+  checks: Check[];
+  reference: ReferencePoint[];
+  /** Whether the learner has asked for the design to be checked yet. */
+  revealed: boolean;
+  onChecked: (results: Array<{ label: string; passed: boolean }>) => void;
+}
+
 interface WorkspaceProps {
   problem: Problem;
   lesson: Lesson | null;
-  mode: Exclude<Mode, 'library'>;
+  /** Learn shows the lesson, Sandbox the palette and drills, Practice a design task. */
+  mode: 'learn' | 'sandbox' | 'practice';
   briefOpen: boolean;
   onToggleBrief: () => void;
   /** Opens the notes chapter for this problem, when the notes have one. */
   onOpenNotes?: () => void;
+  /** Practice only. */
+  design?: DesignTask;
 }
 
-function WorkspaceInner({ problem, lesson, mode, briefOpen, onToggleBrief, onOpenNotes }: WorkspaceProps) {
-  const [initial] = useState(() => loadCanvas(problem));
+function WorkspaceInner({
+  problem,
+  lesson,
+  mode,
+  briefOpen,
+  onToggleBrief,
+  onOpenNotes,
+  design,
+}: WorkspaceProps) {
+  // A practice session gets its own canvas, starting empty, so it never disturbs the lesson's.
+  const storageKey = mode === 'practice' ? `canvas:practice:${problem.id}` : `canvas:${problem.id}`;
+  const [initial] = useState(() => loadCanvas(problem, storageKey, mode === 'practice'));
   const [nodes, setNodes, onNodesChange] = useNodesState<ComponentNodeType>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [killed, setKilled] = useState<string[]>(initial.killed);
@@ -433,6 +458,29 @@ function WorkspaceInner({ problem, lesson, mode, briefOpen, onToggleBrief, onOpe
     }
   }, [mode, step, stepProgress, checks, patchStep]);
 
+  // ---- Design task (Practice) ---------------------------------------------
+
+  const designChecks = design?.checks;
+  const designResults = useMemo(
+    () => (designChecks ? evaluateChecks(designChecks, { result, trafficRps, cacheHitRate }) : []),
+    [designChecks, result, trafficRps, cacheHitRate],
+  );
+  const designSignature = designResults.map((r) => (r.passed ? '1' : '0')).join('');
+  const reportDesign = useRef(design?.onChecked);
+  reportDesign.current = design?.onChecked;
+  const designRevealed = design?.revealed ?? false;
+
+  const recordDesign = useCallback(() => {
+    reportDesign.current?.(designResults.map(({ label, passed }) => ({ label, passed })));
+  }, [designResults]);
+
+  // Once the learner has asked for a check, keep the recorded result in step with the canvas.
+  useEffect(() => {
+    if (designRevealed) recordDesign();
+    // Only when a check flips, not on every simulation tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [designRevealed, designSignature]);
+
   const answerQuestion = (questionIndex: number, state: QuestionState) => {
     if (!step) return;
     patchStep(step.id, { questions: { ...stepProgress.questions, [questionIndex]: state } });
@@ -470,18 +518,18 @@ function WorkspaceInner({ problem, lesson, mode, briefOpen, onToggleBrief, onOpe
     const canvas = { nodes, edges, killed, trafficRps, cacheHitRate };
     unsaved.current = canvas;
     const timer = window.setTimeout(() => {
-      saveCanvas(problem.id, canvas);
+      saveCanvas(storageKey, canvas);
       unsaved.current = null;
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [problem.id, nodes, edges, killed, trafficRps, cacheHitRate, drill]);
+  }, [storageKey, nodes, edges, killed, trafficRps, cacheHitRate, drill]);
 
   // Leaving for the Library unmounts the canvas; don't lose the last quarter second of changes.
   useEffect(
     () => () => {
-      if (unsaved.current) saveCanvas(problem.id, unsaved.current);
+      if (unsaved.current) saveCanvas(storageKey, unsaved.current);
     },
-    [problem.id],
+    [storageKey],
   );
 
   // ---- Layout -------------------------------------------------------------
@@ -509,9 +557,21 @@ function WorkspaceInner({ problem, lesson, mode, briefOpen, onToggleBrief, onOpe
             </aside>
           ))}
 
+        {mode === 'practice' && design && (
+          <DesignPanel
+            problem={problem}
+            results={designResults}
+            revealed={design.revealed}
+            onCheck={recordDesign}
+            reference={design.reference}
+          />
+        )}
+
         <div className="stage">
-          <ProblemBrief problem={problem} open={briefOpen} onToggle={onToggleBrief} onOpenNotes={onOpenNotes} />
-          {mode === 'learn' && <Palette layout="strip" onAdd={addAtCenter} />}
+          {mode !== 'practice' && (
+            <ProblemBrief problem={problem} open={briefOpen} onToggle={onToggleBrief} onOpenNotes={onOpenNotes} />
+          )}
+          {mode !== 'sandbox' && <Palette layout="strip" onAdd={addAtCenter} />}
 
           <div className="canvas" ref={canvasRef}>
             <div className="canvas__fill">
@@ -580,7 +640,7 @@ export function Workspace(props: WorkspaceProps) {
   return (
     <ReactFlowProvider>
       {/* Remount when the problem changes so every problem starts from its own saved state. */}
-      <WorkspaceInner key={props.problem.id} {...props} />
+      <WorkspaceInner key={`${props.mode === 'practice' ? 'practice' : 'main'}:${props.problem.id}`} {...props} />
     </ReactFlowProvider>
   );
 }
